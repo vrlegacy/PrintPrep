@@ -8,6 +8,8 @@ import android.graphics.Path
 import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Typeface
+import io.printprep.app.model.CanonDriver
+import io.printprep.app.model.ColorCorrect
 import io.printprep.app.model.PrintTone
 
 /** Simple generated pages for the two-sided setup test and the printer test page (A4 at 100 DPI). */
@@ -183,6 +185,109 @@ object TestPages {
         val panel = panel(photo, (w - side * 2).toInt(), (h - top - bottom).toInt())
         c.drawBitmap(panel, side, top, null)
         panel.recycle()
+        return b
+    }
+
+    // ---------------------------------------------------------------- driver comparison sheet
+    //
+    // One A4 sheet (150 DPI) per print tone, with one labelled box per Canon driver. The driver is
+    // fixed for a whole print job, so the sheet is built up over several passes through the
+    // printer: pass k prints only box k (and pass 1 also the heading), the rest of the page white.
+
+    private const val CMP_W = 1240
+    private const val CMP_H = 1754
+    private const val CMP_SIDE = 60f
+    private const val CMP_TOP = 250f
+    private const val CMP_BOTTOM = 50f
+    private const val CMP_GAP_X = 40f
+    private const val CMP_GAP_Y = 36f
+    private const val CMP_COLS = 2
+    private const val CMP_ROWS = 3
+    private const val CMP_LABEL_H = 78f
+
+    /** Most drivers one comparison sheet holds. */
+    const val COMPARISON_SLOTS = CMP_COLS * CMP_ROWS
+
+    private val cmpCellW = (CMP_W - CMP_SIDE * 2 - CMP_GAP_X * (CMP_COLS - 1)) / CMP_COLS
+    private val cmpCellH = (CMP_H - CMP_TOP - CMP_BOTTOM - CMP_GAP_Y * (CMP_ROWS - 1)) / CMP_ROWS
+
+    private fun cmpCell(i: Int): RectF {
+        val x = CMP_SIDE + (i % CMP_COLS) * (cmpCellW + CMP_GAP_X)
+        val y = CMP_TOP + (i / CMP_COLS) * (cmpCellH + CMP_GAP_Y)
+        return RectF(x, y, x + cmpCellW, y + cmpCellH)
+    }
+
+    /** The reference picture for one box with [tone] already applied. Caller recycles it. */
+    fun comparisonPanel(photo: Bitmap?, tone: PrintTone): Bitmap {
+        val panel = panel(photo, cmpCellW.toInt(), (cmpCellH - CMP_LABEL_H).toInt())
+        if (!tone.isIdentity) {
+            val px = IntArray(panel.width * panel.height)
+            panel.getPixels(px, 0, panel.width, 0, 0, panel.width, panel.height)
+            for (k in px.indices) px[k] = (0xFF shl 24) or tone.apply(px[k])
+            panel.setPixels(px, 0, panel.width, 0, 0, panel.width, panel.height)
+        }
+        return panel
+    }
+
+    /**
+     * What one pass prints on the [tone] sheet: box [index] ([panel] with "series · driver" under
+     * it) and, on the first pass only, the heading and a key to the boxes. Everything else is
+     * left white so earlier and later passes on the same sheet aren't overprinted.
+     */
+    fun comparisonPass(
+        panel: Bitmap,
+        tone: PrintTone,
+        drivers: List<CanonDriver>,
+        index: Int,
+        correction: ColorCorrect,
+    ): Bitmap {
+        val b = Bitmap.createBitmap(CMP_W, CMP_H, Bitmap.Config.ARGB_8888)
+        val c = Canvas(b)
+        c.drawColor(Color.WHITE)
+        val text = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.BLACK }
+
+        if (index == 0) {
+            text.typeface = Typeface.DEFAULT_BOLD; text.textSize = 120f
+            c.drawText(tone.letter, CMP_SIDE, 150f, text)
+            val lx = CMP_SIDE + text.measureText(tone.letter) + 30f
+            text.textSize = 46f
+            c.drawText("Tone ${tone.letter} · ${tone.label}", lx, 95f, text)
+            text.typeface = Typeface.DEFAULT; text.textSize = 26f
+            c.drawText("Driver comparison · colour correction: ${correction.label}", lx, 140f, text)
+            text.textSize = 22f
+            c.drawText(
+                "Each box is the same picture through a different Canon driver, added one pass at a time.",
+                CMP_SIDE, 198f, text,
+            )
+            c.drawText("Pick the box closest to your phone, then choose that driver and tone ${tone.letter} in Settings.", CMP_SIDE, 226f, text)
+            // A spare box (fewer drivers than slots) holds the key, so the sheet explains itself.
+            if (drivers.size < COMPARISON_SLOTS) {
+                val r = cmpCell(COMPARISON_SLOTS - 1)
+                text.typeface = Typeface.DEFAULT_BOLD; text.textSize = 28f
+                var y = r.top + 40f
+                c.drawText("Boxes on this sheet", r.left, y, text)
+                text.typeface = Typeface.DEFAULT; text.textSize = 23f
+                drivers.forEachIndexed { k, d ->
+                    y += 36f
+                    c.drawText("${tone.letter}${k + 1}  ${d.label}", r.left, y, text)
+                }
+                y += 52f
+                c.drawText("Every box's label starts with this sheet's", r.left, y, text)
+                y += 30f
+                c.drawText("letter (${tone.letter}). A different letter means the", r.left, y, text)
+                y += 30f
+                c.drawText("sheets were reloaded in the wrong order.", r.left, y, text)
+            }
+        }
+
+        val r = cmpCell(index)
+        c.drawBitmap(panel, r.left, r.top, null)
+        val d = drivers[index]
+        val ly = r.top + panel.height
+        text.typeface = Typeface.DEFAULT_BOLD; text.textSize = 30f
+        c.drawText("${tone.letter}${index + 1} · ${d.label}", r.left, ly + 36f, text)
+        text.typeface = Typeface.DEFAULT; text.textSize = 22f
+        c.drawText("Driver: ${d.id}", r.left, ly + 66f, text)
         return b
     }
 

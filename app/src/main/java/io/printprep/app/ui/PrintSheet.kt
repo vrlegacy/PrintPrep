@@ -85,7 +85,7 @@ fun PrintSheet(vm: JobViewModel, plan: PrintPlan, onDismiss: () -> Unit) {
 
     ModalBottomSheet(
         onDismissRequest = {
-            if (!ctl.busy && ui !is PrintUi.WaitingFlip) {
+            if (!ctl.busy && ui !is PrintUi.WaitingFlip && ui !is PrintUi.WaitingReload) {
                 ctl.reset()
                 if (ui is PrintUi.Done && ui.jobPrinted) vm.newJob()
                 onDismiss()
@@ -101,6 +101,7 @@ fun PrintSheet(vm: JobViewModel, plan: PrintPlan, onDismiss: () -> Unit) {
                 PrintUi.Idle -> Confirm(vm, plan)
                 is PrintUi.Running -> Running(ui) { ctl.cancel() }
                 is PrintUi.WaitingFlip -> Flip(ui, onContinue = { ctl.continueAfterFlip() }, onCancel = { ctl.cancel() })
+                is PrintUi.WaitingReload -> ReloadPrompt(ui, onContinue = { ctl.continueWaiting() }, onCancel = { ctl.cancel() })
                 PrintUi.SetupQuestions -> SetupQuestions { right, upside -> vm.answerDuplexSetup(right, upside) }
                 is PrintUi.Done -> Finished(ui.message, ok = true) {
                     ctl.reset()

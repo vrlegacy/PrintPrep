@@ -40,7 +40,7 @@ class PrintService : Service() {
         val ctl = PrintController.current()
         when (intent?.action) {
             ACTION_CANCEL -> ctl?.cancel()
-            ACTION_CONTINUE -> ctl?.continueAfterFlip()
+            ACTION_CONTINUE -> ctl?.continueWaiting()
         }
         if (ctl == null) {
             stopSelf()
@@ -73,9 +73,13 @@ class PrintService : Service() {
     private fun show(ui: PrintUi) {
         val nm = getSystemService(NotificationManager::class.java)
         when (ui) {
-            is PrintUi.Running, is PrintUi.WaitingFlip -> {
+            is PrintUi.Running, is PrintUi.WaitingFlip, is PrintUi.WaitingReload -> {
                 // Progress changes on every USB chunk; Android drops floods of updates, so send a few per second at most.
-                val key = if (ui is PrintUi.Running) "${ui.label}|${ui.page}|${ui.stage}|${ui.notice}" else "flip"
+                val key = when (ui) {
+                    is PrintUi.Running -> "${ui.label}|${ui.page}|${ui.stage}|${ui.notice}"
+                    is PrintUi.WaitingReload -> "reload|${ui.nextPass}"
+                    else -> "flip"
+                }
                 val now = System.currentTimeMillis()
                 if (key == lastKey && now - lastAt < 700) return
                 lastKey = key; lastAt = now
@@ -115,6 +119,22 @@ class PrintService : Service() {
             NotificationCompat.Builder(this, CH_JOB)
                 .setSmallIcon(R.drawable.ic_print)
                 .setContentTitle("Flip the stack for the back sides")
+                .setContentText(text)
+                .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+                .setOngoing(true)
+                .setOnlyAlertOnce(true)
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setContentIntent(openApp())
+                .addAction(0, "Continue", action(ACTION_CONTINUE))
+                .addAction(0, "Cancel", action(ACTION_CANCEL))
+                .build()
+        }
+        is PrintUi.WaitingReload -> {
+            val text = "Pass ${ui.nextPass - 1} of ${ui.passes} is printed. Put the same sheets back in the rear tray, printed side facing you, " +
+                "big letter at the top going in first, sheet ${ui.sheets.first()} at the front. Then tap Continue for ${ui.nextDriver}."
+            NotificationCompat.Builder(this, CH_JOB)
+                .setSmallIcon(R.drawable.ic_print)
+                .setContentTitle("Reload the sheets for pass ${ui.nextPass} of ${ui.passes}")
                 .setContentText(text)
                 .setStyle(NotificationCompat.BigTextStyle().bigText(text))
                 .setOngoing(true)

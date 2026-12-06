@@ -46,6 +46,11 @@ sealed interface PrintUi {
     }
     /** Fronts are done: the user flips the stack, then continues. */
     data class WaitingFlip(val backs: List<Int>, val blankBackSheet: Int?, val isSetupTest: Boolean) : PrintUi
+    /**
+     * Driver comparison, between passes: the user puts the same sheets ([sheets], by tone letter,
+     * first one in front) back in the rear tray, then continues with pass [nextPass] ([nextDriver]).
+     */
+    data class WaitingReload(val nextPass: Int, val passes: Int, val nextDriver: String, val sheets: List<String>) : PrintUi
     /** The setup test has printed: ask the two questions. */
     data object SetupQuestions : PrintUi
     /** [jobPrinted] is true only for the user's own job (not a test/colour-match/setup print). */
@@ -98,6 +103,20 @@ class PrintController private constructor(private val app: Application, private 
         if (ui is PrintUi.WaitingFlip) {
             pendingBacks = null
             ui = PrintUi.Failed("Two-sided printing stopped after the fronts. The backs weren't printed.")
+        }
+        (ui as? PrintUi.WaitingReload)?.let { w ->
+            endComparison()
+            ui = PrintUi.Failed("Driver comparison stopped after ${w.nextPass - 1} of ${w.passes} passes. The boxes already printed are still usable.")
+        }
+    }
+
+    /** The "Continue" step after a pause: the backs of a two-sided job, or the next comparison pass. */
+    fun continueWaiting() {
+        if (ui is PrintUi.WaitingReload) {
+            cancelFlag.set(false)
+            runComparisonPass()
+        } else {
+            continueAfterFlip()
         }
     }
 
@@ -227,13 +246,122 @@ class PrintController private constructor(private val app: Application, private 
 
     private data class CalCombo(val title: String, val subtitle: String, val driver: String, val correction: ColorCorrect)
 
+    /** A driver comparison in progress; kept between passes while the user reloads the sheets. */
+    private class Comparison(
+        val drivers: List<CanonDriver>,
+        val tones: List<PrintTone>,
+        /** Each tone's picture, tone already applied; recycled by [endComparison]. */
+        val panels: List<android.graphics.Bitmap>,
+        val correction: ColorCorrect,
+        val quality: Quality,
+        val paperType: PaperType,
+        /** Drivers this build couldn't load, left off the sheets. */
+        val skipped: List<String>,
+        var pass: Int = 0,
+    )
+
+    private var comparison: Comparison? = null
+
     /**
-     * Prints one labelled reference page per candidate driver (same picture and a colour chart),
-     * so the user can compare and choose the driver whose colour is truest (see [CanonDriver]).
+     * Driver comparison: one sheet per [tones] entry, each showing [picture] (or [fallback], or a
+     * built-in chart) once per Canon driver, labelled with the series and driver. A print job can
+     * only use one driver, so the sheets go through the printer once per driver: pass k prints
+     * box k on every sheet, and between passes the user puts the same stack back (see
+     * [PrintUi.WaitingReload]). All passes use the saved colour-correction mode.
      */
-    fun printDriverTest(photo: JobItem?, quality: Quality, paperType: PaperType) {
-        val combos = CanonDriver.entries.map { d -> CalCombo("Driver: ${d.label}", d.note, d.id, ColorCorrect.DEFAULT) }
-        printCalibration("Driver test", photo, quality, paperType, combos)
+    fun printDriverComparison(picture: Uri?, fallback: JobItem?, tones: List<PrintTone>, quality: Quality, paperType: PaperType) {
+        if (busy || ui is PrintUi.WaitingReload || tones.isEmpty()) return
+        endComparison() // one left over if another print took over while it waited for a reload
+        cancelFlag.set(false)
+        ui = PrintUi.Running("Driver comparison", 0, tones.size, "Preparing", 0f)
+        PrintService.start(app)
+        scope.launch {
+            try {
+                val c = withContext(Dispatchers.Default) {
+                    // Only drivers this build can load; a missing one would stop a pass half-way.
+                    val (ok, missing) = CanonDriver.entries.take(TestPages.COMPARISON_SLOTS)
+                        .partition { Gutenprint.ensureReady(app, it.id) == null }
+                    if (ok.isEmpty()) error(Gutenprint.ensureReady(app, CanonDriver.DEFAULT.id) ?: "No printer driver is available.")
+                    val item = picture?.let { runCatching { store.importUris(listOf(it)).items.firstOrNull() }.getOrNull() } ?: fallback
+                    val pic = item?.let { runCatching { store.decode(it, 1200, useCache = false) }.getOrNull() }
+                    val panels = tones.map { TestPages.comparisonPanel(pic, it) }
+                    pic?.recycle()
+                    Comparison(ok, tones, panels, ColorCorrect.saved(app), quality, paperType, missing.map { it.label })
+                }
+                comparison = c
+                if (cancelFlag.get()) throw PrintCancelled()
+                runComparisonPass()
+            } catch (e: PrintCancelled) {
+                endComparison()
+                ui = PrintUi.Failed("Driver comparison cancelled.")
+            } catch (e: Throwable) {
+                endComparison()
+                ui = PrintUi.Failed(e.message ?: "Couldn't prepare the driver comparison.")
+            }
+        }
+    }
+
+    /** Prints the next pass (one driver's box on every sheet), then waits for a reload or finishes. */
+    private fun runComparisonPass() {
+        val c = comparison ?: return
+        val k = c.pass
+        val driver = c.drivers[k]
+        val passes = c.drivers.size
+        val label = "Driver comparison · pass ${k + 1} of $passes: ${driver.label}"
+        ui = PrintUi.Running(label, 0, c.tones.size, "Preparing", 0f)
+        PrintService.start(app)
+        scope.launch {
+            try {
+                val items = withContext(Dispatchers.Default) {
+                    c.tones.mapIndexed { t, tone ->
+                        val bmp = TestPages.comparisonPass(c.panels[t], tone, c.drivers, k, c.correction)
+                        store.saveBitmapItem(bmp, "Comparison ${tone.letter}${k + 1}", ItemKind.WEB_PAGE).also { bmp.recycle() }
+                    }
+                }
+                // Tone is already in each picture, so print with none on top.
+                val s = PrintSettings(
+                    margin = MarginPreset.DEFAULT, quality = c.quality, paperType = c.paperType,
+                    lastPageFirst = false, toneOverride = PrintTone.A,
+                )
+                lastReport = runner.printSheets(
+                    LayoutEngine.plan(items, s).sheets, s, rotate180 = false,
+                    onProgress = { p -> ui = PrintUi.Running(label, p.page, p.total, p.stage, p.fraction, p.notice, p.printed) },
+                    isCancelled = { cancelFlag.get() },
+                    driver = driver.id, correction = c.correction,
+                )
+                printer.refresh()
+                c.pass = k + 1
+                ui = if (c.pass < passes) {
+                    PrintUi.WaitingReload(c.pass + 1, passes, c.drivers[c.pass].label, c.tones.map { it.letter })
+                } else {
+                    endComparison()
+                    val msg = StringBuilder(
+                        "Driver comparison printed: ${c.tones.size} sheet(s), $passes driver(s) each. " +
+                            "Find the box closest to your phone, then pick its driver and the sheet's tone letter in Settings.",
+                    )
+                    if (c.skipped.isNotEmpty()) msg.append(" Not in this build, so left out: ").append(c.skipped.joinToString())
+                    PrintUi.Done(msg.toString())
+                }
+            } catch (e: PrinterReportedProblem) {
+                lastReport = e.report
+                endComparison()
+                printer.refresh()
+                ui = PrintUi.Failed(e.message ?: "The printer reports a problem.")
+            } catch (e: PrintCancelled) {
+                endComparison()
+                clearPrinter()
+                ui = PrintUi.Failed("Driver comparison cancelled during pass ${k + 1} of $passes.")
+            } catch (e: Throwable) {
+                endComparison()
+                clearPrinter()
+                ui = PrintUi.Failed("Driver comparison stopped in pass ${k + 1} of $passes (${driver.label}): ${e.message ?: "printing failed"}.")
+            }
+        }
+    }
+
+    private fun endComparison() {
+        comparison?.panels?.forEach { it.recycle() }
+        comparison = null
     }
 
     /**
