@@ -13,7 +13,7 @@ public class AppPrefsTests
         {
             var print = new PrintSettings
             {
-                Layout = Presets.Find("Passport 35×45 mm"),
+                Layout = Presets.Find("Passport 32×36 mm"),
                 Paper = PaperSize.Photo4x6,
                 Duplex = Duplex.ShortEdge,
                 Brightness = 0.2,

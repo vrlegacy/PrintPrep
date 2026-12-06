@@ -49,21 +49,48 @@ public class LayoutEngineTests
     }
 
     [Fact]
-    public void PassportCellsAreCentredAndFixedSize()
+    public void PassportIsSixAcrossAtThirtyTwoByThirtySix()
     {
-        var s = new PrintSettings { Layout = Presets.Find("Passport 35×45 mm"), Margin = MarginPreset.Default, GapMm = 3 };
+        // Choosing the passport layout sets a 3 mm page margin and 2 mm between photos.
+        var s = new PrintSettings().WithLayout(Presets.Find("Passport 32×36 mm"));
+        Assert.Equal(MarginPreset.Minimum, s.Margin);
+        Assert.Equal(3, s.MarginMm, 3);
+        Assert.Equal(2, s.GapMm, 3);
+        Assert.Equal(FitMode.Fill, s.Fit);
+
+        // A4 less 3 mm margins is 204 × 291: 6 columns of 32 mm (202 mm with 5 gaps) and 7 rows of 36 mm.
+        var plan = LayoutEngine.Plan([Photo(1, 3000, 4000)], s with { RepeatToFill = true });
+        Assert.False(plan.Landscape);
         var cells = LayoutEngine.Cells(s, false);
-        // A4 less 5 mm margins is 200 × 287: 5 columns of 35 mm and 6 rows of 45 mm with 3 mm gaps.
-        Assert.Equal(30, cells.Count);
+        Assert.Equal(42, cells.Count);
         Assert.All(cells, c =>
         {
-            Assert.Equal(35, c.Width, 3);
-            Assert.Equal(45, c.Height, 3);
+            Assert.Equal(32, c.Width, 3);
+            Assert.Equal(36, c.Height, 3);
+            Assert.True(c.Left >= 3 && c.Top >= 3 && c.Right <= 207 && c.Bottom <= 294);
         });
-        var left = cells.Min(c => c.Left);
-        var right = 210 - cells.Max(c => c.Right);
-        Assert.Equal(left, right, 3);
+        var firstRow = cells.Where(c => Math.Abs(c.Top - cells[0].Top) < 0.001).OrderBy(c => c.Left).ToList();
+        Assert.Equal(6, firstRow.Count);
+        for (var i = 1; i < firstRow.Count; i++) Assert.Equal(2, firstRow[i].Left - firstRow[i - 1].Right, 3);
+        Assert.Equal(cells.Min(c => c.Left), 210 - cells.Max(c => c.Right), 3);
     }
+
+    [Fact]
+    public void StampKeepsItsSizeWithAThreeMillimetreMargin()
+    {
+        var s = new PrintSettings { Margin = MarginPreset.None }.WithLayout(Presets.Find("Stamp 25×30 mm"));
+        Assert.Equal(3, s.MarginMm, 3);
+        Assert.All(LayoutEngine.Cells(s, false), c =>
+        {
+            Assert.Equal(25, c.Width, 3);
+            Assert.Equal(30, c.Height, 3);
+            Assert.True(c.Left >= 3 && c.Top >= 3);
+        });
+    }
+
+    [Fact]
+    public void TheEarlierPassportNameFindsTheNewPreset() =>
+        Assert.Equal("Passport 32×36 mm", Presets.Find("Passport 35×45 mm").Label);
 
     [Fact]
     public void LandscapePhotosOnTwoPerSheetStayPortraitPaper()

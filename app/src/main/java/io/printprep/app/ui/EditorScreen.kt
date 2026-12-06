@@ -75,7 +75,6 @@ import io.printprep.app.engine.Sheet
 import io.printprep.app.model.ColorMode
 import io.printprep.app.model.Duplex
 import io.printprep.app.model.FitMode
-import io.printprep.app.model.FixedSizePreset
 import io.printprep.app.model.ItemKind
 import io.printprep.app.model.JobItem
 import io.printprep.app.model.MarginPreset
@@ -386,7 +385,7 @@ private fun QuickPanel(vm: JobViewModel, s: PrintSettings, plan: PrintPlan) {
     val colorChoice = if (s.color == ColorMode.COLOR) ColorMode.COLOR else ColorMode.GRAYSCALE
     ChoiceChips("Colour", listOf(ColorMode.COLOR, ColorMode.GRAYSCALE), colorChoice, { it.label }) { c -> vm.setColor(c) }
     ChoiceChips("Photos / pages per sheet", Presets.all, s.layout, { it.label }) { preset ->
-        vm.update { it.copy(layout = preset, fit = if (preset is FixedSizePreset) FitMode.FILL else it.fit) }
+        vm.update { it.withLayout(preset) }
     }
     ChoiceChips("Orientation", PageOrientation.entries, s.orientation, { it.label }) { o -> vm.update { it.copy(orientation = o) } }
     ChoiceChips("Sides", listOf(false, true), s.duplex != Duplex.OFF, { if (it) "Both sides" else "One side" }) { both ->
@@ -426,7 +425,7 @@ private fun QuickPanel(vm: JobViewModel, s: PrintSettings, plan: PrintPlan) {
 @Composable
 private fun LayoutPanel(vm: JobViewModel, s: PrintSettings) {
     ChoiceChips("Photos / pages per sheet", Presets.all, s.layout, { it.label }) { preset ->
-        vm.update { it.copy(layout = preset, fit = if (preset is FixedSizePreset) FitMode.FILL else it.fit) }
+        vm.update { it.withLayout(preset) }
     }
     ChoiceChips("Orientation", PageOrientation.entries, s.orientation, { it.label }) { o ->
         vm.update { it.copy(orientation = o) }

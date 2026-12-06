@@ -120,8 +120,13 @@ public abstract record LayoutPreset(string Label);
 public sealed record GridPreset(int PerSheet, int Cols, int Rows)
     : LayoutPreset(PerSheet.ToString(CultureInfo.InvariantCulture));
 
-/// <summary>Fixed-size cells (e.g. passport photos), as many as fit on the sheet.</summary>
-public sealed record FixedSizePreset(string Name, double CellWidthMm, double CellHeightMm) : LayoutPreset(Name);
+/// <summary>
+/// Fixed-size cells (e.g. passport photos), as many as fit on the sheet. Choosing one also sets the page
+/// margin to <see cref="MarginMm"/> and the space between photos to <see cref="GapMm"/> (see
+/// <see cref="PrintSettings.WithLayout"/>).
+/// </summary>
+public sealed record FixedSizePreset(string Name, double CellWidthMm, double CellHeightMm, double MarginMm = 3, double GapMm = 3)
+    : LayoutPreset(Name);
 
 public static class Presets
 {
@@ -137,13 +142,18 @@ public static class Presets
         new GridPreset(16, 4, 4),
         new GridPreset(20, 4, 5),
         new GridPreset(32, 4, 8),
-        new FixedSizePreset("Passport 35×45 mm", 35, 45),
-        new FixedSizePreset("Stamp 25×30 mm", 25, 30),
+        // 32 × 36 mm with 2 mm between: 6 across an A4 sheet inside the 3 mm margin (6 × 32 + 5 × 2 = 202 of 204 mm).
+        new FixedSizePreset("Passport 32×36 mm", 32, 36, MarginMm: 3, GapMm: 2),
+        new FixedSizePreset("Stamp 25×30 mm", 25, 30, MarginMm: 3, GapMm: 3),
     ];
 
     public static LayoutPreset Single => All[0];
 
-    public static LayoutPreset Find(string? label) => All.FirstOrDefault(p => p.Label == label) ?? Single;
+    /// <summary>The preset with this label; the passport preset under its earlier name; else one per sheet.</summary>
+    public static LayoutPreset Find(string? label) =>
+        All.FirstOrDefault(p => p.Label == label)
+        ?? (label != null && label.StartsWith("Passport", StringComparison.Ordinal) ? All.First(p => p.Label.StartsWith("Passport", StringComparison.Ordinal)) : null)
+        ?? Single;
 }
 
 /// <summary>Every print option. Immutable: change it with <c>s with { ... }</c>.</summary>
@@ -225,11 +235,26 @@ public sealed record PrintSettings
     public PrintSettings WithDriverMediaType(string name, PaperType kind) => WithPaperType(kind) with { DriverMediaType = name };
 
     /// <summary>Layout, switching to Fill for fixed-size cells (passport photos should fill their frame).</summary>
-    public PrintSettings WithLayout(LayoutPreset preset) => this with
+    /// <summary>
+    /// Switches layout. A fixed-size preset (passport, stamp) also fills its cells and takes the preset's page
+    /// margin and spacing; a margin is also what keeps the printer from printing borderless, which would
+    /// enlarge the page slightly and so the photos.
+    /// </summary>
+    public PrintSettings WithLayout(LayoutPreset preset)
     {
-        Layout = preset,
-        Fit = preset is FixedSizePreset ? FitMode.Fill : Fit,
-    };
+        if (preset is not FixedSizePreset f) return this with { Layout = preset };
+        MarginPreset? named = Enum.GetValues<MarginPreset>()
+            .Where(m => m != MarginPreset.Custom && Math.Abs(m.Mm() - f.MarginMm) < 0.001)
+            .Select(m => (MarginPreset?)m).FirstOrDefault();
+        return this with
+        {
+            Layout = preset,
+            Fit = FitMode.Fill,
+            Margin = named ?? MarginPreset.Custom,
+            CustomMarginMm = named == null ? f.MarginMm : CustomMarginMm,
+            GapMm = f.GapMm,
+        };
+    }
 }
 
 /// <summary>

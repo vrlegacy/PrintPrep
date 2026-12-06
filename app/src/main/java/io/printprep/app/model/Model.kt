@@ -70,8 +70,17 @@ data class GridPreset(val perSheet: Int, val cols: Int, val rows: Int) : LayoutP
     override val label: String get() = perSheet.toString()
 }
 
-/** Fixed-size cells (e.g. passport photos), as many as fit on the sheet. */
-data class FixedSizePreset(val name: String, val cellWidthMm: Float, val cellHeightMm: Float) : LayoutPreset {
+/**
+ * Fixed-size cells (e.g. passport photos), as many as fit on the sheet. Choosing one also sets the
+ * page margin to [marginMm] and the space between photos to [gapMm] (see [PrintSettings.withLayout]).
+ */
+data class FixedSizePreset(
+    val name: String,
+    val cellWidthMm: Float,
+    val cellHeightMm: Float,
+    val marginMm: Float = 3f,
+    val gapMm: Float = 3f,
+) : LayoutPreset {
     override val label: String get() = name
 }
 
@@ -87,8 +96,9 @@ object Presets {
         GridPreset(16, 4, 4),
         GridPreset(20, 4, 5),
         GridPreset(32, 4, 8),
-        FixedSizePreset("Passport 35×45 mm", 35f, 45f),
-        FixedSizePreset("Stamp 25×30 mm", 25f, 30f),
+        // 32 × 36 mm with 2 mm between: 6 across an A4 sheet inside the 3 mm margin (6 × 32 + 5 × 2 = 202 of 204 mm).
+        FixedSizePreset("Passport 32×36 mm", 32f, 36f, marginMm = 3f, gapMm = 2f),
+        FixedSizePreset("Stamp 25×30 mm", 25f, 30f, marginMm = 3f, gapMm = 3f),
     )
     val single: LayoutPreset get() = all.first()
 }
@@ -129,6 +139,25 @@ data class PrintSettings(
     val rotateBack180: Boolean = false,
 ) {
     val marginMm: Float get() = if (margin == MarginPreset.CUSTOM) customMarginMm else margin.mm
+
+    /**
+     * Switches layout. A fixed-size preset (passport, stamp) also fills its cells and takes the preset's
+     * page margin and spacing; a margin is also what keeps the printer from printing borderless, which
+     * would enlarge the page slightly and so the photos.
+     */
+    fun withLayout(preset: LayoutPreset): PrintSettings = when (preset) {
+        is FixedSizePreset -> {
+            val named = MarginPreset.entries.firstOrNull { it != MarginPreset.CUSTOM && it.mm == preset.marginMm }
+            copy(
+                layout = preset,
+                fit = FitMode.FILL,
+                margin = named ?: MarginPreset.CUSTOM,
+                customMarginMm = if (named == null) preset.marginMm else customMarginMm,
+                gapMm = preset.gapMm,
+            )
+        }
+        else -> copy(layout = preset)
+    }
 
     /** Colour mode with print quality following it: Ink saver for grayscale, Standard (or Photo on photo paper) for colour. */
     fun withColor(c: ColorMode): PrintSettings = copy(
