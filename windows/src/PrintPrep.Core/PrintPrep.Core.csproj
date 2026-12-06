@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Plain .NET, no Windows APIs: the settings model, the layout maths and the storage interface.
+    It builds and tests on any OS, and a later phase can share it with other front ends.
+  -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>PrintPrep.Core</RootNamespace>
+  </PropertyGroup>
+
+</Project>

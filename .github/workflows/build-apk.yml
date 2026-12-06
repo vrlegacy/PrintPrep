@@ -2,6 +2,10 @@ name: Build APK
 
 on:
   push:
+    # The Windows app has its own workflow; changes only there shouldn't publish a new APK build.
+    paths-ignore:
+      - "windows/**"
+      - ".github/workflows/build-windows.yml"
   workflow_dispatch:
 
 permissions:

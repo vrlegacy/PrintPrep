@@ -1,0 +1,102 @@
+using System.Reflection;
+using System.Windows;
+using System.Windows.Controls;
+using PrintPrep.App.Printing;
+
+namespace PrintPrep.App.Views;
+
+/// <summary>Screen 4, settings: the printer, a test page, remembered options, storage and version.</summary>
+public sealed class SettingsView : UserControl
+{
+    private readonly AppState state;
+    private readonly Form form = new();
+    private readonly ComboBox printers = new() { MinWidth = 320, Margin = new Thickness(0, 0, 8, 0) };
+    private string? testStatus;
+    private bool fillingPrinters;
+
+    public SettingsView(AppState state)
+    {
+        this.state = state;
+
+        form.Panel.MaxWidth = 720;
+        form.Panel.HorizontalAlignment = HorizontalAlignment.Left;
+        form.Panel.Margin = new Thickness(28, 20, 28, 28);
+        form.Custom(new TextBlock { Text = "Settings", FontSize = 22, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 16) });
+
+        form.Heading("Printer");
+        var row = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 16) };
+        var refresh = new Button { Content = "Refresh" };
+        row.Children.Add(printers);
+        row.Children.Add(refresh);
+        form.Custom(row);
+        form.Hint("PrintPrep opens the Windows print dialog on this printer. For the G2010, pick the printer that uses Canon's own driver (usually “Canon G2010 series”); its Preferences button in the print dialog has Canon's paper, quality and borderless settings.");
+        form.Button("Print a test page", () =>
+        {
+            PrintJob.PrintTestPage(state, m =>
+            {
+                testStatus = m;
+                form.Refresh();
+            });
+        });
+        form.DynamicHint(() => testStatus);
+        form.Hint("An A4 page with colour and grey bars, a 150 mm ruler and frames 3 and 5 mm from the edge: a quick check that the driver prints colour right and doesn't scale the page.");
+
+        form.Heading("Print options");
+        form.Switch("Remember print options between sessions", () => state.Prefs.RememberSettings,
+            v => state.UpdatePrefs(p => p with { RememberSettings = v }),
+            hint: "On: the next job starts with the options from the last one. Off: it starts from the defaults.");
+        form.Button("Reset print options to defaults", () =>
+        {
+            if (MessageBox.Show(Window.GetWindow(this) ?? Application.Current.MainWindow,
+                    "Set every print option back to its default?", "Reset print options",
+                    MessageBoxButton.OKCancel, MessageBoxImage.Question) == MessageBoxResult.OK)
+            {
+                state.ResetSettings();
+            }
+        });
+
+        form.Heading("Media storage");
+        form.Hint(state.Store.DisplayName);
+        form.Hint("Shared storage between your phone and this PC, at original quality, is planned for a later version.");
+
+        form.Heading("About");
+        var version = Assembly.GetExecutingAssembly().GetName().Version;
+        form.Hint($"PrintPrep for Windows {version?.ToString(3) ?? ""}. Settings are saved in {AppState.PrefsPath}.");
+
+        Content = new ScrollViewer { Content = form.Panel, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+
+        refresh.Click += (_, _) => FillPrinters();
+        printers.SelectionChanged += (_, _) =>
+        {
+            if (fillingPrinters || printers.SelectedItem is not string name) return;
+            state.UpdatePrefs(p => p with { PrinterName = name });
+        };
+        IsVisibleChanged += (_, _) =>
+        {
+            if (!IsVisible) return;
+            FillPrinters();
+            form.Refresh();
+        };
+    }
+
+    private void FillPrinters()
+    {
+        fillingPrinters = true;
+        try
+        {
+            printers.Items.Clear();
+            foreach (var name in WindowsPrinter.InstalledPrinters()) printers.Items.Add(name);
+            var preferred = WindowsPrinter.PreferredPrinter(state.Prefs.PrinterName);
+            if (preferred != null && printers.Items.Contains(preferred)) printers.SelectedItem = preferred;
+            if (printers.Items.Count == 0)
+            {
+                printers.Items.Add(new ComboBoxItem { Content = "No printers found", IsEnabled = false });
+                printers.SelectedIndex = 0;
+            }
+        }
+        finally
+        {
+            fillingPrinters = false;
+        }
+    }
+}

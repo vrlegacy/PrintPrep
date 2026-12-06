@@ -1,0 +1,106 @@
+# PrintPrep for Windows
+
+A Windows desktop app (WPF, .NET 10) for laying out photos and PDFs and printing them on the
+Canon PIXMA G2010 through **Canon's own Windows driver**. It has the same print options as the
+Android app, and the layout code is a line-for-line port of the Android `LayoutEngine`, so a job
+lays out the same on the phone and the PC.
+
+This is phase 1: print prep and preview. Phase 2 (storage shared between phone and PC at
+original quality) is not built yet; see [Phase 2](#phase-2-shared-storage).
+
+## Screens
+
+1. **Media**: add photos and PDFs with the button or by dragging files or folders onto the window.
+   Each PDF page becomes its own item. Per item you can turn it 90°, change its copies, move it
+   earlier or later, or remove it.
+2. **Print prep**: the live preview of the current sheet on the left and the print options on the
+   right, in the Android editor's tabs: Quick, Layout, Fit, Paper & quality, Colour, Pages.
+3. **Preview**: one full page at a time, larger and sharper, with zoom (Fit page, Fit width, 100 %)
+   and the order the pages will print in. Arrow keys or Page Up/Down change page.
+4. **Settings**: which printer to use, a test page, whether to remember print options, and where
+   media is read from.
+
+## Printing
+
+**Print** opens the normal Windows print dialog on the saved printer (or the first one with
+"G2010" in its name, or the Windows default). The dialog is preset from the job: paper size,
+orientation, paper type, quality, colour and borderless. Its **Preferences** button opens Canon's
+own settings; anything you change there wins. The pages then go through the Canon driver.
+
+- **Copies and collation** are laid out by PrintPrep, so leave Copies at 1 in the Windows dialog.
+- **Two-sided**: the G2010 can't print both sides itself. PrintPrep prints the fronts, then asks
+  you to flip the stack and reload it, then prints the backs, like the Android app.
+- **Last page first** (on by default) leaves page 1 on top of the G2010's face-up stack.
+- **Borderless**: with Margins set to None, PrintPrep asks the driver for borderless printing. If
+  the edges still come out white, turn on borderless in Canon's Preferences.
+- The colour adjustments (black and white, brightness, contrast) are applied to the pixels before
+  printing, so the preview matches the page.
+
+To check the printer, use **Settings → Print a test page**: colour and grey bars, a 150 mm ruler
+and frames 3 and 5 mm from the edge.
+
+## Get the app
+
+Every push that changes `windows/` runs the **Build Windows app** GitHub Actions workflow
+(`.github/workflows/build-windows.yml`). It runs the tests and builds a self-contained
+`PrintPrep.exe`, which needs no .NET install.
+
+1. Open the repository's **Actions** tab and choose the latest **Build Windows app** run.
+2. Download the **PrintPrep-windows-x64** artifact (a zip) and unzip it.
+3. Run `PrintPrep.exe`. Windows SmartScreen may warn because the app isn't signed: choose
+   **More info → Run anyway**.
+
+You can also run the workflow by hand from the Actions tab (**Run workflow**).
+
+## Build it yourself on Windows
+
+Needs Windows 10 (1809) or later and the [.NET 10 SDK](https://dotnet.microsoft.com/download).
+
+```powershell
+cd windows
+dotnet test tests/PrintPrep.Core.Tests/PrintPrep.Core.Tests.csproj
+dotnet run --project src/PrintPrep.App/PrintPrep.App.csproj
+```
+
+To make the single-file `PrintPrep.exe` the workflow makes:
+
+```powershell
+dotnet publish src/PrintPrep.App/PrintPrep.App.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o publish
+```
+
+Or open `PrintPrep.Windows.slnx` in Visual Studio 2022 (17.13 or later) and press F5.
+
+On a Mac or Linux machine with the .NET 10 SDK, `dotnet test` runs the layout tests
+(`PrintPrep.Core` is plain .NET). The app itself only runs on Windows.
+
+## Code layout
+
+```
+windows/
+  src/PrintPrep.Core/        plain .NET, no Windows APIs
+    Model.cs                 PrintSettings and the option enums (same as Android's Model.kt)
+    LayoutEngine.cs          layout maths, ported from Android's LayoutEngine.kt
+    AppPrefs.cs              settings file (%APPDATA%\PrintPrep\settings.json)
+    Storage/IMediaStore.cs   where originals live; LocalFileStore for phase 1
+  src/PrintPrep.App/         the WPF app
+    Media/MediaDecoder.cs    photos via WIC (EXIF rotation applied), PDFs via Windows.Data.Pdf
+    Rendering/               SheetRenderer (one drawing for preview and print), ColorFilter
+    Printing/                print dialog, print ticket, two-sided flow, test page
+    Views/                   the four screens and the options tabs
+  tests/PrintPrep.Core.Tests/  layout engine and settings tests
+```
+
+## Phase 2: shared storage
+
+The app never opens media files directly. It asks an `IMediaStore` for an original's bytes by
+key (`PrintPrep.Core/Storage/IMediaStore.cs`), and each job item remembers only that key.
+Phase 1 uses `LocalFileStore`, whose key is the file's path on this PC. Shared phone ↔ PC storage
+becomes another `IMediaStore` whose keys point at the shared originals, chosen in
+`App.xaml.cs`; layout, preview and printing stay as they are.
+
+## Not in phase 1
+
+- The per-photo editor (crop, zoom and pan inside the frame, free rotation). The settings model
+  already has these fields, so the layout and printing honour them once an editor sets them.
+- Saving the laid-out pages as PDF or images.
+- The Android app's Gutenprint colour tones: on Windows the Canon driver does the colour.
