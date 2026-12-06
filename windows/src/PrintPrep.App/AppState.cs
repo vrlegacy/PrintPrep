@@ -1,3 +1,4 @@
+using PrintPrep.App.Library;
 using PrintPrep.App.Media;
 using PrintPrep.App.Printing;
 using PrintPrep.Core;
@@ -5,7 +6,7 @@ using PrintPrep.Core.Storage;
 
 namespace PrintPrep.App;
 
-public enum Screen { Media, Prep, Preview, Settings }
+public enum Screen { Media, Prep, Preview, Library, Settings }
 
 /// <summary>
 /// The current job (media + print settings) and app preferences, shared by all four screens.
@@ -16,7 +17,11 @@ public sealed class AppState
     public static readonly string PrefsPath = System.IO.Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "PrintPrep", "settings.json");
 
-    public IMediaStore Store { get; }
+    /// <summary>Files on this PC, plus the shared library once signed in.</summary>
+    public RoutingStore Store { get; }
+
+    /// <summary>The photos and PDFs shared with the phone through Google Drive.</summary>
+    public SharedLibrary Library { get; }
     public MediaDecoder Decoder { get; }
     public WindowsPrinter Printer { get; }
 
@@ -41,10 +46,11 @@ public sealed class AppState
 
     public event Action<Screen>? NavigateRequested;
 
-    public AppState(IMediaStore store)
+    public AppState(IMediaStore local)
     {
-        Store = store;
-        Decoder = new MediaDecoder(store);
+        Store = new RoutingStore(local);
+        Library = new SharedLibrary(Store);
+        Decoder = new MediaDecoder(Store);
         Printer = new WindowsPrinter(Decoder);
         Prefs = AppPrefs.Load(PrefsPath);
         Settings = Prefs.RememberSettings ? Prefs.Print : new PrintSettings();
@@ -92,18 +98,41 @@ public sealed class AppState
 
     // ------------------------------------------------------------------ media
 
-    /// <summary>Adds photos and PDFs. Returns the names of files that couldn't be added.</summary>
+    /// <summary>Adds photos and PDFs from this PC. Returns the names of files that couldn't be added.</summary>
     public async Task<IReadOnlyList<string>> AddFilesAsync(IEnumerable<string> paths)
+    {
+        var list = paths.ToList();
+        AddResult result;
+        try
+        {
+            result = await Store.AddFilesAsync(list);
+        }
+        catch (Exception e)
+        {
+            return [e.Message];
+        }
+        var problems = await AddSourcesAsync(result.Added);
+        problems.InsertRange(0, result.Skipped.Select(n => $"{n} (not a photo or PDF)"));
+
+        // Keep a copy in the shared library too, for the phone; this runs on after the job has the files.
+        if (Prefs.SaveAddedToLibrary && Library.Ready && result.Added.Count > 0)
+            _ = Library.UploadAsync(result.Added.Select(a => a.Key), skipDuplicates: true);
+        return problems;
+    }
+
+    /// <summary>Adds files from the shared library to the job.</summary>
+    public Task<List<string>> AddFromLibraryAsync(IEnumerable<LibraryFile> files) =>
+        AddSourcesAsync(files.Select(DriveMediaStore.SourceOf).ToList());
+
+    private async Task<List<string>> AddSourcesAsync(IReadOnlyList<MediaSource> sources)
     {
         Importing = true;
         ItemsChanged?.Invoke();
         var problems = new List<string>();
         try
         {
-            var result = await Store.AddFilesAsync(paths);
-            problems.AddRange(result.Skipped.Select(n => $"{n} (not a photo or PDF)"));
             var added = new List<JobItem>();
-            foreach (var src in result.Added)
+            foreach (var src in sources)
             {
                 try
                 {

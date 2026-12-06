@@ -11,11 +11,12 @@ public partial class App : Application
         base.OnStartup(e);
         DispatcherUnhandledException += OnUnhandled;
 
-        // Phase 1 reads media from where it is on this PC. Phase 2 swaps in a shared store here.
+        // Media is read from where it is on this PC, or from the shared library in Google Drive.
         var state = new AppState(new LocalFileStore());
         var window = new MainWindow(state);
         MainWindow = window;
         window.Show();
+        _ = state.Library.StartAsync();
 
         // Files passed on the command line (e.g. "Open with PrintPrep") go straight into the job.
         if (e.Args.Length > 0) _ = state.AddFilesAsync(e.Args);

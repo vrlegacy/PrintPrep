@@ -23,6 +23,12 @@ public sealed record AppPrefs
     /// </summary>
     public bool SyncPrinterPreferences { get; init; } = true;
 
+    /// <summary>
+    /// While signed in to the shared library, photos and PDFs added to a job from this PC are also
+    /// uploaded to it (once), so the phone has them too.
+    /// </summary>
+    public bool SaveAddedToLibrary { get; init; } = true;
+
     private static readonly JsonSerializerOptions Json = new()
     {
         WriteIndented = true,

@@ -37,7 +37,8 @@ public sealed class MediaView : UserControl
         header.Children.Add(new TextBlock { Text = "Media", FontSize = 22, FontWeight = FontWeights.SemiBold });
         header.Children.Add(new TextBlock
         {
-            Text = "Add the photos and PDFs to print. They are read from where they are on this PC at full quality, never changed.",
+            Text = "Add the photos and PDFs to print, from this PC or from the shared library (the same one as on the phone). " +
+                   "They are read at full quality and never changed.",
             Foreground = Form.MutedBrush, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 2, 0, 12),
         });
         var bar = new DockPanel();
@@ -46,6 +47,9 @@ public sealed class MediaView : UserControl
         var add = new Button { Content = "Add photos and PDFs…", Style = (Style)Application.Current.FindResource("Primary") };
         var left = new StackPanel { Orientation = Orientation.Horizontal };
         left.Children.Add(add);
+        var fromLibrary = new Button { Content = "From shared library…", Margin = new Thickness(8, 0, 0, 0) };
+        fromLibrary.Click += (_, _) => state.Navigate(Screen.Library);
+        left.Children.Add(fromLibrary);
         left.Children.Add(clear);
         left.Children.Add(countText);
         bar.Children.Add(left);
@@ -59,7 +63,7 @@ public sealed class MediaView : UserControl
             CornerRadius = new CornerRadius(12), Margin = new Thickness(24, 12, 24, 24), Background = (Brush)Application.Current.FindResource("Canvas"),
             Child = new TextBlock
             {
-                Text = "Drag photos and PDFs here\nor click “Add photos and PDFs…”",
+                Text = "Drag photos and PDFs here\nor click “Add photos and PDFs…” or “From shared library…”",
                 TextAlignment = TextAlignment.Center, FontSize = 16, Foreground = Form.MutedBrush,
                 HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
             },

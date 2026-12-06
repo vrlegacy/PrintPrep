@@ -13,6 +13,19 @@
     <EnableWindowsTargeting>true</EnableWindowsTargeting>
   </PropertyGroup>
 
+  <!-- Google sign-in for the shared library: the "Desktop app" OAuth client of the PrintPrep Google
+       Cloud project, passed in by the workflow from repository secrets (-p:GoogleClientId=...).
+       Without them the app builds and works; the shared library just says it isn't set up. -->
+  <ItemGroup>
+    <AssemblyMetadata Include="GoogleClientId" Value="$(GoogleClientId)" />
+    <AssemblyMetadata Include="GoogleClientSecret" Value="$(GoogleClientSecret)" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- DPAPI, to keep the Google sign-in encrypted for this Windows user. -->
+    <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="10.0.0" />
+  </ItemGroup>
+
   <ItemGroup>
     <ProjectReference Include="..\PrintPrep.Core\PrintPrep.Core.csproj" />
   </ItemGroup>

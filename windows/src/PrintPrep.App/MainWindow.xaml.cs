@@ -5,7 +5,7 @@ using PrintPrep.App.Views;
 
 namespace PrintPrep.App;
 
-/// <summary>The shell: a navigation rail on the left and one of the four screens on the right.</summary>
+/// <summary>The shell: a navigation rail on the left and one of the screens on the right.</summary>
 public partial class MainWindow : Window
 {
     private readonly AppState state;
@@ -20,6 +20,7 @@ public partial class MainWindow : Window
             [Screen.Media] = new MediaView(state),
             [Screen.Prep] = new PrepView(state),
             [Screen.Preview] = new PreviewView(state),
+            [Screen.Library] = new LibraryView(state),
             [Screen.Settings] = new SettingsView(state),
         };
         state.NavigateRequested += ShowScreen;

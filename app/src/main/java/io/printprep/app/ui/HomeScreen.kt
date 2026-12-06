@@ -88,6 +88,12 @@ fun HomeScreen(vm: JobViewModel) {
             ) {
                 files.launch(arrayOf("application/pdf", "image/*", "image/webp"))
             }
+            HomeAction(
+                "Shared library (phone + PC)", R.drawable.ic_file,
+                Color(0xFFE3F2E8), content = Color(0xFF1B4D2E),
+            ) {
+                vm.openLibrary()
+            }
             HomeAction("ಪಹಣಿ RTC", R.drawable.ic_pahani, Color(0xFFF3EDE4), content = Color(0xFF3A2E1E), tint = false) {
                 vm.openWeb(WebShortcuts.KARNATAKA_LAND_RECORDS)
             }

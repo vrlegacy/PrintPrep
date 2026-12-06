@@ -74,6 +74,19 @@ jobs:
             echo "::warning::No signing secrets set: this APK uses a temporary key and won't install over earlier builds."
           fi
 
+      # Google sign-in for the shared library identifies the app by package name + this fingerprint:
+      # it goes into the Android OAuth client in Google Cloud (see SHARED-LIBRARY.md). It is public.
+      - name: Show signing key fingerprint (for Google sign-in)
+        env:
+          KEY_PASSWORD: ${{ secrets.SIGNING_PASSWORD }}
+        run: |
+          if [ -n "$SIGNING_KEYSTORE_FILE" ]; then
+            keytool -list -v -keystore "$SIGNING_KEYSTORE_FILE" -storepass "$KEY_PASSWORD" -alias printprep | grep -E "SHA1:|SHA-1:" \
+              | sed 's/^/Package io.printprep.app, signing key /' || true
+          else
+            echo "No fixed signing key: Google sign-in only works with the PrintPrep key."
+          fi
+
       - name: Unit tests (colour correction and driver options)
         run: gradle testDebugUnitTest --stacktrace -PndkVer="$NDK_VER"
 

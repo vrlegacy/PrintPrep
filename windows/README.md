@@ -5,20 +5,23 @@ Canon PIXMA G2010 through **Canon's own Windows driver**. It has the same print 
 Android app, and the layout code is a line-for-line port of the Android `LayoutEngine`, so a job
 lays out the same on the phone and the PC.
 
-This is phase 1: print prep and preview. Phase 2 (storage shared between phone and PC at
-original quality) is not built yet; see [Phase 2](#phase-2-shared-storage).
+Photos and PDFs can come from this PC or from the **shared library**: one library for the phone and
+the PC, kept at original quality in your Google Drive (see [Shared library](#shared-library) and
+[SHARED-LIBRARY.md](../SHARED-LIBRARY.md)).
 
 ## Screens
 
-1. **Media**: add photos and PDFs with the button or by dragging files or folders onto the window.
-   Each PDF page becomes its own item. Per item you can turn it 90°, change its copies, move it
+1. **Media**: add photos and PDFs with the button or by dragging files or folders onto the window,
+   or pick them from the shared library. Each PDF page becomes its own item. Per item you can turn it 90°, change its copies, move it
    earlier or later, or remove it.
 2. **Print prep**: the live preview of the current sheet on the left and the print options on the
    right, in the Android editor's tabs: Quick, Layout, Fit, Paper & quality, Colour, Pages.
 3. **Preview**: one full page at a time, larger and sharper, with zoom (Fit page, Fit width, 100 %)
    and the order the pages will print in. Arrow keys or Page Up/Down change page.
-4. **Settings**: which printer to use, a test page, whether to remember print options, and where
-   media is read from.
+4. **Shared library**: sign in with Google, then add library files to the job, upload from this PC
+   (button or drag and drop) or remove files. The same library as in the Android app.
+5. **Settings**: which printer to use, a test page, whether to remember print options, and the
+   shared library's sign-in and "save added files to the library" option.
 
 ## Printing: Canon's own driver and settings
 
@@ -99,7 +102,8 @@ windows/
     Model.cs                 PrintSettings and the option enums (same as Android's Model.kt)
     LayoutEngine.cs          layout maths, ported from Android's LayoutEngine.kt
     AppPrefs.cs              settings file (%APPDATA%\PrintPrep\settings.json)
-    Storage/IMediaStore.cs   where originals live; LocalFileStore for phase 1
+    Storage/IMediaStore.cs   where originals live; LocalFileStore reads files where they are
+    Storage/DriveLibrary.cs  the shared library in Google Drive, DriveMediaStore, RoutingStore
     Driver/DriverCapabilities.cs  the driver's own options, mapped to and from PrintPrep's settings
   src/PrintPrep.App/         the WPF app
     Media/MediaDecoder.cs    photos via WIC (EXIF rotation applied), PDFs via Windows.Data.Pdf
@@ -107,19 +111,27 @@ windows/
     Printing/                Canon's settings window (DriverDialog), Printing Preferences sync
                              (DriverSync), print tickets and sending (WindowsPrinter), two-sided
                              flow (PrintJob), test page
-    Views/                   the four screens and the options tabs
-  tests/PrintPrep.Core.Tests/  layout engine and settings tests
+    Library/                 Google sign-in (GoogleAuth) and the shared library's state (SharedLibrary)
+    Views/                   the screens and the options tabs
+  tests/PrintPrep.Core.Tests/  layout engine, settings, driver options and Drive client tests
 ```
 
-## Phase 2: shared storage
+## Shared library
 
 The app never opens media files directly. It asks an `IMediaStore` for an original's bytes by
-key (`PrintPrep.Core/Storage/IMediaStore.cs`), and each job item remembers only that key.
-Phase 1 uses `LocalFileStore`, whose key is the file's path on this PC. Shared phone ↔ PC storage
-becomes another `IMediaStore` whose keys point at the shared originals, chosen in
-`App.xaml.cs`; layout, preview and printing stay as they are.
+key (`PrintPrep.Core/Storage/IMediaStore.cs`), and each job item remembers only that key. Files
+on this PC have their path as the key (`LocalFileStore`). Files from the shared library have
+`gdrive:<file id>` (`DriveMediaStore`, which downloads each original once into
+`%LOCALAPPDATA%\PrintPrep\library`). `RoutingStore` sends each key to the right one, so layout,
+preview and printing don't know the difference.
 
-## Not in phase 1
+Sign-in opens Google's page in the browser. Google then sends the browser back to PrintPrep on
+127.0.0.1, and the sign-in is kept encrypted for your Windows user in
+`%APPDATA%\PrintPrep\google.dat`. The Google client ID comes from repository secrets at build time.
+Builds without them work, but the library screen says sign-in isn't set up. The one-time Google
+Cloud setup is in [SHARED-LIBRARY.md](../SHARED-LIBRARY.md).
+
+## Not built yet
 
 - The per-photo editor (crop, zoom and pan inside the frame, free rotation). The settings model
   already has these fields, so the layout and printing honour them once an editor sets them.

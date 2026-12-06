@@ -103,6 +103,7 @@ private fun App(vm: JobViewModel) {
         Screen.Printer -> io.printprep.app.ui.PrinterOpsScreen(vm)
         Screen.Diagnostics -> io.printprep.app.ui.DiagnosticsScreen(vm)
         Screen.Settings -> io.printprep.app.ui.SettingsScreen(vm)
+        Screen.Library -> io.printprep.app.ui.LibraryScreen(vm)
     }
     val context = androidx.compose.ui.platform.LocalContext.current
     androidx.compose.runtime.LaunchedEffect(vm.pendingShare) {

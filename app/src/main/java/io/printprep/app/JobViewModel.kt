@@ -41,6 +41,7 @@ sealed interface Screen {
     data object Printer : Screen
     data object Diagnostics : Screen
     data object Settings : Screen
+    data object Library : Screen
 }
 
 /** App update status, shown in the Home banner and on the Settings screen. */
@@ -55,6 +56,9 @@ sealed interface UpdateState {
 class JobViewModel(app: Application) : AndroidViewModel(app) {
 
     val store = ImageStore(app)
+
+    /** Photos and PDFs shared with the Windows app through the user's Google Drive. */
+    val library = io.printprep.app.data.SharedLibrary(app).also { it.start() }
     private val exporter = Exporter(app, store)
     private val prefs = app.getSharedPreferences("printprep", android.content.Context.MODE_PRIVATE)
 
@@ -145,6 +149,26 @@ class JobViewModel(app: Application) : AndroidViewModel(app) {
             if (result.failed.isNotEmpty()) message = "Couldn't open: ${result.failed.joinToString()}"
             if (openEditor && items.isEmpty()) resetTo(Screen.Home)
             onAdded(result.items.size)
+            // Keep a copy in the shared library too, for the PC (files from the library itself are file:// URIs).
+            if (library.ready && library.saveImports && result.items.isNotEmpty()) {
+                library.upload(uris.filter { it.scheme != "file" }, skipDuplicates = true)
+            }
+        }
+    }
+
+    fun openLibrary() {
+        navigateTo(Screen.Library)
+        library.refresh()
+    }
+
+    /** Downloads the chosen originals from the shared library and adds them to the job. */
+    fun addFromLibrary(files: List<io.printprep.app.data.LibraryFile>) {
+        if (files.isEmpty()) return
+        importing = true
+        library.download(files) { uris, failed ->
+            importing = false
+            if (failed.isNotEmpty()) message = "Couldn't download: ${failed.joinToString()}"
+            if (uris.isNotEmpty()) import(uris)
         }
     }
 

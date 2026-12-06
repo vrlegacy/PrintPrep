@@ -1,12 +1,13 @@
 using System.Reflection;
 using System.Windows;
 using System.Windows.Controls;
+using PrintPrep.App.Library;
 using PrintPrep.App.Printing;
 using PrintPrep.Core.Driver;
 
 namespace PrintPrep.App.Views;
 
-/// <summary>Screen 4, settings: the printer, a test page, remembered options, storage and version.</summary>
+/// <summary>Settings: the printer, a test page, remembered options, the shared library and version.</summary>
 public sealed class SettingsView : UserControl
 {
     private readonly AppState state;
@@ -69,9 +70,19 @@ public sealed class SettingsView : UserControl
             }
         });
 
-        form.Heading("Media storage");
-        form.Hint(state.Store.DisplayName);
-        form.Hint("Shared storage between your phone and this PC, at original quality, is planned for a later version.");
+        form.Heading("Shared library");
+        form.DynamicHint(() => state.Library.Status switch
+        {
+            LibraryStatus.Ready => $"Signed in{(state.Library.Email != null ? " as " + state.Library.Email : "")}: photos and PDFs in the " +
+                "“PrintPrep Library” folder of your Google Drive are shared with the phone.",
+            LibraryStatus.NotSetUp => "This build has no Google sign-in, so the shared library is off (see SHARED-LIBRARY.md in the repository).",
+            _ => "Not signed in. Open Shared library to sign in with Google.",
+        });
+        form.Switch("Save photos and PDFs added from this PC to the shared library", () => state.Prefs.SaveAddedToLibrary,
+            v => state.UpdatePrefs(p => p with { SaveAddedToLibrary = v }),
+            hint: "While signed in, files you add to a job from this PC are uploaded once (original quality), so the phone has them too.");
+        form.Button("Open shared library", () => state.Navigate(Screen.Library));
+        form.Hint($"Downloaded originals are kept in {SharedLibrary.CacheDir}. Media added from this PC is read where it is and never changed.");
 
         form.Heading("About");
         var version = Assembly.GetExecutingAssembly().GetName().Version;
@@ -83,6 +94,10 @@ public sealed class SettingsView : UserControl
         {
             FillPrinters();
             state.Driver.Load();
+        };
+        state.Library.Changed += () =>
+        {
+            if (IsVisible) form.Refresh();
         };
         state.Driver.Changed += () =>
         {

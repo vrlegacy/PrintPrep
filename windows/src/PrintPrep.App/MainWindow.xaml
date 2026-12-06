@@ -18,6 +18,7 @@
                     <ListBoxItem Content="1 · Media" Tag="Media" />
                     <ListBoxItem Content="2 · Print prep" Tag="Prep" />
                     <ListBoxItem Content="3 · Preview" Tag="Preview" />
+                    <ListBoxItem Content="Shared library" Tag="Library" />
                     <ListBoxItem Content="Settings" Tag="Settings" />
                 </ListBox>
             </DockPanel>
