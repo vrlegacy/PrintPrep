@@ -16,7 +16,7 @@ public class DriverCapabilitiesTests
             xmlns:xsd="http://www.w3.org/2001/XMLSchema"
             xmlns:ns0000="http://schemas.canon.com/printing/test">
           <psf:Feature name="psk:PageMediaType">
-            <psf:Option name="ns0000:PlainPaper"><psf:Property name="psk:DisplayName"><psf:Value xsi:type="xsd:string">Plain Paper</psf:Value></psf:Property></psf:Option>
+            <psf:Option name="ns0000:PlainPaper" constrained="psk:None"><psf:Property name="psk:DisplayName"><psf:Value xsi:type="xsd:string">Plain Paper</psf:Value></psf:Property></psf:Option>
             <psf:Option name="ns0000:GlossyPhotoPaper"><psf:Property name="psk:DisplayName"><psf:Value xsi:type="xsd:string">Glossy Photo Paper</psf:Value></psf:Property></psf:Option>
             <psf:Option name="ns0000:PhotoPaperPlusGlossyII"><psf:Property name="psk:DisplayName"><psf:Value xsi:type="xsd:string">Photo Paper Plus Glossy II</psf:Value></psf:Property></psf:Option>
             <psf:Option name="ns0000:PhotoPaperPlusSemiGloss"><psf:Property name="psk:DisplayName"><psf:Value xsi:type="xsd:string">Photo Paper Plus Semi-gloss</psf:Value></psf:Property></psf:Option>
@@ -41,7 +41,7 @@ public class DriverCapabilitiesTests
             <psf:Option name="psk:Landscape" />
           </psf:Feature>
           <psf:Feature name="psk:PageMediaSize">
-            <psf:Option name="psk:ISOA4">
+            <psf:Option name="psk:ISOA4" constrained="psk:None">
               <psf:Property name="psk:DisplayName"><psf:Value xsi:type="xsd:string">A4</psf:Value></psf:Property>
               <psf:ScoredProperty name="psk:MediaSizeWidth"><psf:Value xsi:type="xsd:integer">210000</psf:Value></psf:ScoredProperty>
               <psf:ScoredProperty name="psk:MediaSizeHeight"><psf:Value xsi:type="xsd:integer">297000</psf:Value></psf:ScoredProperty>
@@ -121,6 +121,20 @@ public class DriverCapabilitiesTests
         var selected = Driver.Selected(xml);
         Assert.Equal("PhotoPaperPlusGlossyII", selected[DriverCapabilities.MediaType].Key.LocalName);
         Assert.Contains("xmlns:ns0000=", xml);
+        Assert.Contains("210000", xml);
+    }
+
+    [Fact]
+    public void DeltaTicketOptionsCarryOnlyTheirName()
+    {
+        // Canon's capabilities mark options with constrained="…"; a ticket allows only name on an Option,
+        // and Windows refuses the whole ticket otherwise ("PrintTicket XML is not well-formed").
+        var xml = Driver.DeltaTicketXml(Driver.Choose(new PrintSettings().WithPaperType(PaperType.Plain), false).All);
+        var options = System.Xml.Linq.XDocument.Parse(xml).Descendants()
+            .Where(e => e.Name.LocalName is "Option" or "ScoredProperty" or "Feature").ToList();
+        Assert.NotEmpty(options);
+        Assert.All(options, e => Assert.Equal(new[] { "name" }, e.Attributes().Select(a => a.Name.LocalName)));
+        Assert.DoesNotContain("constrained", xml);
         Assert.Contains("210000", xml);
     }
 

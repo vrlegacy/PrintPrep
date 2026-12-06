@@ -159,13 +159,25 @@ public sealed class DriverCapabilities
         foreach (var ns in namespaces) ticket.Add(new XAttribute(ns));
         foreach (var o in options)
         {
+            // A ticket's Option may carry only "name": capabilities add others (e.g. constrained="psk:None")
+            // that Windows rejects in a ticket as "not well-formed".
             var option = new XElement(o.Element.Name,
-                o.Element.Attributes().Where(a => !a.IsNamespaceDeclaration).Select(a => new XAttribute(a)),
-                o.Element.Elements(Psf + "ScoredProperty").Select(e => new XElement(e)));
+                new XAttribute("name", (string)o.Element.Attribute("name")!),
+                o.Element.Elements(Psf + "ScoredProperty").Select(TicketCopy));
             ticket.Add(new XElement(Psf + "Feature", new XAttribute("name", o.FeatureName), option));
         }
         return new XDocument(new XDeclaration("1.0", "UTF-8", null), ticket).ToString();
     }
+
+    /// <summary>
+    /// Copies a capabilities element into ticket form: Value elements keep their attributes (xsi:type),
+    /// every other element keeps only its name.
+    /// </summary>
+    private static XElement TicketCopy(XElement e) => e.Name == Psf + "Value"
+        ? new XElement(e)
+        : new XElement(e.Name,
+            e.Attribute("name") is { } name ? new XAttribute("name", name.Value) : null,
+            e.Elements().Select(TicketCopy));
 
     // ------------------------------------------------------------------ driver → app
 
