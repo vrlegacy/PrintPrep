@@ -157,6 +157,15 @@ private fun DriverColourCard(vm: JobViewModel) {
                     "the app asks you to put the same sheets back. Uses your current paper, quality and colour correction.",
             )
             OutlinedButton(
+                onClick = { ctl.printToneSheets(picture, photo, vm.settings.quality, vm.settings.paperType) },
+                enabled = ready && ctl.ui !is PrintUi.WaitingReload,
+                modifier = Modifier.fillMaxWidth(),
+            ) { Text("Print tone sheets for all drivers ($drivers pages)") }
+            Hint(
+                "One page per driver with the same picture as tones A–F, labelled with the series and driver. " +
+                    "Each page is a single print, one after another — no reloading.",
+            )
+            OutlinedButton(
                 onClick = { ctl.printCorrectionTest(photo, vm.settings.quality, vm.settings.paperType) },
                 enabled = ready,
                 modifier = Modifier.fillMaxWidth(),

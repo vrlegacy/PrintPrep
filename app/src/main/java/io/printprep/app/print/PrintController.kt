@@ -365,6 +365,25 @@ class PrintController private constructor(private val app: Application, private 
     }
 
     /**
+     * Tone sheets for every driver: one page per Canon driver showing [picture] (or [fallback], or
+     * a built-in chart) six times, as print tones A–F, with the driver's series and id in the
+     * heading. Tone is applied by the app, so each page is a single ordinary print; the pages
+     * print back to back, each with its own driver, and no reloading is needed.
+     */
+    fun printToneSheets(picture: Uri?, fallback: JobItem?, quality: Quality, paperType: PaperType) {
+        val correction = ColorCorrect.saved(app)
+        val combos = CanonDriver.entries.map { d ->
+            CalCombo("${d.label} · tones A–F", "Driver ${d.id} · colour correction: ${correction.label}", d.id, correction)
+        }
+        printCalibration(
+            "Tone sheets", fallback, quality, paperType, combos, picture = picture,
+            page = { pic, combo ->
+                TestPages.colourMatch(pic, combo.title, combo.subtitle + " · pick the closest panel")
+            },
+        )
+    }
+
+    /**
      * Prints one labelled reference page per colour-correction mode, all on the currently-selected
      * driver, so the user can pick the mode that fixes the hues (see [ColorCorrect]).
      */
@@ -379,7 +398,18 @@ class PrintController private constructor(private val app: Application, private 
      * Entries are printed independently: if one driver/mode is rejected, the rest still print and
      * the skipped ones are listed in the done message.
      */
-    private fun printCalibration(baseLabel: String, photo: JobItem?, quality: Quality, paperType: PaperType, combos: List<CalCombo>) {
+    private fun printCalibration(
+        baseLabel: String,
+        photo: JobItem?,
+        quality: Quality,
+        paperType: PaperType,
+        combos: List<CalCombo>,
+        /** A picture the user chose for this print; used instead of [photo] when it can be read. */
+        picture: Uri? = null,
+        page: (android.graphics.Bitmap?, CalCombo) -> android.graphics.Bitmap = { pic, combo ->
+            TestPages.calibrationPage(pic, combo.title, combo.subtitle)
+        },
+    ) {
         if (busy || combos.isEmpty()) return
         cancelFlag.set(false)
         ui = PrintUi.Running(baseLabel, 0, combos.size, "Preparing", 0f)
@@ -387,9 +417,10 @@ class PrintController private constructor(private val app: Application, private 
         scope.launch {
             try {
                 val items = withContext(Dispatchers.Default) {
-                    val pic = photo?.let { runCatching { store.decode(it, 900, useCache = false) }.getOrNull() }
+                    val item = picture?.let { runCatching { store.importUris(listOf(it)).items.firstOrNull() }.getOrNull() } ?: photo
+                    val pic = item?.let { runCatching { store.decode(it, 900, useCache = false) }.getOrNull() }
                     val list = combos.map { combo ->
-                        val bmp = TestPages.calibrationPage(pic, combo.title, combo.subtitle)
+                        val bmp = page(pic, combo)
                         store.saveBitmapItem(bmp, combo.title, ItemKind.WEB_PAGE).also { bmp.recycle() }
                     }
                     pic?.recycle()

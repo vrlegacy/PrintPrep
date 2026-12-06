@@ -129,15 +129,19 @@ object TestPages {
      * already applied, labelled A–F. Printed with no extra tone, so the user can pick the panel that
      * looks most like the original. Uses [photo] if given, plus grey steps and colour patches.
      */
-    fun colourMatch(photo: Bitmap?): Bitmap {
+    fun colourMatch(
+        photo: Bitmap?,
+        title: String = "PrintPrep colour match",
+        subtitle: String = "Pick the panel that looks most like the original on your phone, then choose that letter in Settings.",
+    ): Bitmap {
         val w = 1240; val h = 1754
         val b = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         val c = Canvas(b)
         c.drawColor(Color.WHITE)
         val text = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.BLACK; typeface = Typeface.DEFAULT_BOLD; textSize = 46f }
-        c.drawText("PrintPrep colour match", 70f, 100f, text)
+        c.drawText(title, 70f, 100f, text)
         text.typeface = Typeface.DEFAULT; text.textSize = 26f
-        c.drawText("Pick the panel that looks most like the original on your phone, then choose that letter in Settings.", 70f, 145f, text)
+        c.drawText(subtitle, 70f, 145f, text)
 
         val tones = PrintTone.entries
         val cols = 2; val rows = 3
