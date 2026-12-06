@@ -36,8 +36,11 @@ data class JobReport(
     val driver: Gutenprint.DriverInfo? = null,
     /** Dithering Gutenprint actually used, read back from the driver's settings. */
     val dither: String? = null,
-    /** The colour correction applied to the pixels (see [PrintTone]). */
+    /** The colour option the driver was set up with (see [PrintTone]). */
     val colour: PrintTone? = null,
+    /** Gamma and ink amount the driver really used for that option, read back from it. */
+    val gamma: String? = null,
+    val ink: String? = null,
 )
 
 /** Progress of one pass: [page] is 1-based; [fraction] covers the whole pass. */
@@ -71,9 +74,13 @@ class PrintJobRunner(private val context: Context, private val store: ImageStore
         val driver = Gutenprint.DRIVER
         Gutenprint.ensureReady(context, driver)?.let { throw IOException(it) }
         if (printer.state !is PrinterState.Ready) throw IOException("The printer isn't ready. Plug it in, switch it on and allow USB access.")
-        val options = DriverSettings.options(s)
+        // The colour option is a set of driver settings, so every page of this job uses it.
+        val tone = s.toneOverride ?: PrintTone.saved(context)
+        val options = DriverSettings.options(s, tone)
         val driverInfo = Gutenprint.driverInfo(driver)
         val dither = Gutenprint.effectiveSetting(options, "DitherAlgorithm", driver)
+        val gammaUsed = Gutenprint.effectiveSetting(options, "Gamma", driver)
+        val inkUsed = Gutenprint.effectiveSetting(options, "CyanDensity", driver)
         val area = Gutenprint.imageableArea(driver, options)
             ?: throw IOException("The printer driver couldn't work out the page size.")
         val pageWpt = area[0]; val pageHpt = area[1]
@@ -92,8 +99,6 @@ class PrintJobRunner(private val context: Context, private val store: ImageStore
         val geometry = PageGeometry(pageWpt, pageHpt, leftPt, topPt, areaWpt, areaHpt, dpi, DriverSettings.borderless(s), rotate180)
         var lastStatus: CanonStatus? = null
         var confirmed = 0
-        // Tone matching chosen in Settings (the colour-match sheet itself is printed unchanged).
-        val tone = s.toneOverride ?: PrintTone.saved(context)
         var noBackChannel = false
 
         // Page i's share of the bar: 0–15 % drawing, 15–35 % sending, 35–100 % the printer printing it.
@@ -102,7 +107,7 @@ class PrintJobRunner(private val context: Context, private val store: ImageStore
         /** Draws page [i] and turns it into Canon printer data. */
         fun render(i: Int): File {
             val sheet = sheets[i]
-            val source = BandRenderer(sheet, s, cache, geometry, wPx, isCancelled, tone) { row ->
+            val source = BandRenderer(sheet, s, cache, geometry, wPx, isCancelled) { row ->
                 if (i == confirmed) onProgress(PrintProgress(i + 1, total, "Preparing", frac(i, 0.15f * row / hPx), printed = confirmed))
             }
             val file = File(context.cacheDir, "print_page_${i + 1}.prn")
@@ -195,9 +200,7 @@ class PrintJobRunner(private val context: Context, private val store: ImageStore
         val after = runCatching { printer.readStatus() }.getOrNull()
         val report = JobReport(
             total, totalBytes, header, after, keep.takeIf { it.exists() }, lastStatus, confirmedByPrinter = !noBackChannel,
-            driver = driverInfo, dither = dither,
-            // A test sheet with its own fixed colour (the check sheet) isn't the user's correction.
-            colour = if (s.toneOverride == null) tone else null,
+            driver = driverInfo, dither = dither, colour = tone, gamma = gammaUsed, ink = inkUsed,
         )
         if (after != null && (after.paperEmpty || after.error)) {
             throw PrinterReportedProblem(report, "The data was sent, but the printer reports: ${after.summary}.")
@@ -272,7 +275,6 @@ class BandRenderer(
     private val g: PageGeometry,
     private val width: Int,
     private val isCancelled: () -> Boolean,
-    private val tone: PrintTone = PrintTone.A,
     private val onRow: (Int) -> Unit,
 ) : RowSource {
 
@@ -294,7 +296,6 @@ class BandRenderer(
         if (bandStart < 0 || row < bandStart || row >= bandStart + BAND) render(row - row % BAND)
         band.getPixels(pixels, 0, width, 0, row - bandStart, width, 1)
         var o = 0
-        if (!tone.isIdentity) for (i in pixels.indices) pixels[i] = tone.apply(pixels[i])
         for (p in pixels) {
             out[o++] = (p shr 16).toByte()
             out[o++] = (p shr 8).toByte()

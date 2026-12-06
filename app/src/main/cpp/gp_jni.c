@@ -229,8 +229,9 @@ Java_io_printprep_app_print_Gutenprint_nativeDriverInfo(JNIEnv *env, jclass cls,
 }
 
 /*
- * The value Gutenprint will actually use for string setting [key] with these settings (after the
- * same defaults the print uses), or null. Used to confirm optional settings really took effect.
+ * The value Gutenprint will actually use for setting [key] with these settings (after the same
+ * defaults the print uses): a string setting as is, a number as "%g"; null if unset. Used to
+ * confirm optional settings really took effect.
  */
 JNIEXPORT jstring JNICALL
 Java_io_printprep_app_print_Gutenprint_nativeEffectiveSetting(JNIEnv *env, jclass cls, jstring driver, jobjectArray kv, jstring jkey) {
@@ -239,8 +240,20 @@ Java_io_printprep_app_print_Gutenprint_nativeEffectiveSetting(JNIEnv *env, jclas
     stp_vars_t *v = make_vars(env, driver, kv);
     if (!v) return NULL;
     const char *k = (*env)->GetStringUTFChars(env, jkey, 0);
-    const char *val = stp_get_string_parameter(v, k);
-    jstring out = val ? (*env)->NewStringUTF(env, val) : NULL;
+    jstring out = NULL;
+    stp_parameter_t d;
+    stp_describe_parameter(v, k, &d);
+    if (d.p_type == STP_PARAMETER_TYPE_DOUBLE) {
+        if (stp_check_float_parameter(v, k, STP_PARAMETER_DEFAULTED)) {
+            char num[32];
+            snprintf(num, sizeof num, "%g", stp_get_float_parameter(v, k));
+            out = (*env)->NewStringUTF(env, num);
+        }
+    } else {
+        const char *val = stp_get_string_parameter(v, k);
+        if (val) out = (*env)->NewStringUTF(env, val);
+    }
+    stp_parameter_description_destroy(&d);
     (*env)->ReleaseStringUTFChars(env, jkey, k);
     stp_vars_destroy(v);
     return out;

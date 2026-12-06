@@ -123,48 +123,34 @@ object TestPages {
     }
 
     /**
-     * Colour check sheet (A4 at 150 DPI): the same picture once per colour-correction option
-     * ([PrintTone], 2 × 2), each panel with that option already applied to its pixels exactly as a
-     * real print would, labelled with its letter and name. Printed with no extra correction, in one
-     * ordinary print through [Gutenprint.DRIVER], so the user picks the panel closest to the original.
-     * Uses [photo] if given, plus grey steps and colour patches.
+     * One page of the colour check (A4 at 150 DPI): a big letter and name for [option], then the
+     * picture with grey steps and colour patches. The pixels are the same on every page; each page
+     * is printed as its own job with [option]'s driver settings, so any difference on paper comes
+     * from the driver. Uses [photo] if given, else a built-in chart.
      */
-    fun colourMatch(photo: Bitmap?): Bitmap {
+    fun colourCheckPage(photo: Bitmap?, option: PrintTone): Bitmap {
         val w = 1240; val h = 1754
         val b = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         val c = Canvas(b)
         c.drawColor(Color.WHITE)
-        val text = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.BLACK; typeface = Typeface.DEFAULT_BOLD; textSize = 46f }
-        c.drawText("PrintPrep colour check", 70f, 100f, text)
-        text.typeface = Typeface.DEFAULT; text.textSize = 24f
-        c.drawText("Pick the panel closest to the picture on your phone, then choose its letter in Settings.", 70f, 145f, text)
-        c.drawText("Driver: ${Gutenprint.DRIVER} · dithering: ${DriverSettings.DITHER}", 70f, 180f, text)
-
-        val options = PrintTone.entries
-        val cols = 2
-        val rows = (options.size + cols - 1) / cols
-        val top = 215f; val gap = 34f; val side = 70f; val label = 84f
-        val pw = (w - side * 2 - gap) / cols
-        val ph = (h - top - 50f - gap * (rows - 1)) / rows
-        options.forEachIndexed { i, t ->
-            val x = side + (i % cols) * (pw + gap)
-            val y = top + (i / cols) * (ph + gap)
-            val panel = panel(photo, pw.toInt(), (ph - label).toInt())
-            if (!t.isIdentity) {
-                val px = IntArray(panel.width * panel.height)
-                panel.getPixels(px, 0, panel.width, 0, 0, panel.width, panel.height)
-                for (k in px.indices) px[k] = (0xFF shl 24) or t.apply(px[k])
-                panel.setPixels(px, 0, panel.width, 0, 0, panel.width, panel.height)
-            }
-            c.drawBitmap(panel, x, y + label, null)
-            panel.recycle()
-            text.typeface = Typeface.DEFAULT_BOLD; text.textSize = 44f
-            c.drawText(t.letter, x, y + 46f, text)
-            text.textSize = 32f
-            c.drawText(t.label, x + 46f, y + 44f, text)
-            text.typeface = Typeface.DEFAULT; text.textSize = 21f
-            c.drawText(t.note, x, y + 74f, text)
+        val text = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.BLACK; typeface = Typeface.DEFAULT_BOLD; textSize = 150f }
+        c.drawText(option.letter, 70f, 170f, text)
+        val lx = 70f + text.measureText(option.letter) + 36f
+        text.textSize = 56f
+        c.drawText(option.label, lx, 100f, text)
+        text.typeface = Typeface.DEFAULT; text.textSize = 26f
+        c.drawText(option.note, lx, 145f, text)
+        val settings = buildString {
+            append("Gamma ").append(option.gamma?.toString() ?: "driver default")
+            append(" · ink ").append((option.ink * 100).toInt()).append("%")
+            append(" · ").append(Gutenprint.DRIVER).append(" · ").append(DriverSettings.DITHER)
         }
+        c.drawText(settings, lx, 182f, text)
+        c.drawText("Compare the ${PrintTone.entries.size} pages with your phone and pick the closest letter in Settings.", 70f, 240f, text)
+        val top = 270f; val side = 70f; val bottom = 60f
+        val panel = panel(photo, (w - side * 2).toInt(), (h - top - bottom).toInt())
+        c.drawBitmap(panel, side, top, null)
+        panel.recycle()
         return b
     }
 

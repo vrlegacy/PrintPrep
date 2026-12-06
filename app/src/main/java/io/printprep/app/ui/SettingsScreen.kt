@@ -91,9 +91,9 @@ private fun PrintStatus(ctl: io.printprep.app.print.PrintController) {
 }
 
 /**
- * The print colour correction: four options ([PrintTone]), each rewriting the picture's colours
- * just before they go to the printer driver, and the one-page colour check sheet used to choose.
- * The driver is fixed ([Gutenprint.DRIVER]) and shown here so it's clear what prints are made with.
+ * The print colour correction: four options ([PrintTone]), each a set of the driver's own Gamma
+ * and ink settings, and the four-page colour check used to choose. The driver is fixed
+ * ([Gutenprint.DRIVER]) and shown here so it's clear what prints are made with.
  */
 @Composable
 private fun PrintColourCard(vm: JobViewModel) {
@@ -107,20 +107,23 @@ private fun PrintColourCard(vm: JobViewModel) {
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text(
-                "Prints come out darker and duller than on screen because ink spreads into paper. " +
-                    "Print the colour check sheet, find the panel closest to your phone, and pick its letter.",
+                "The printer driver makes prints dark and heavy on ink by default. Each option changes the driver's own " +
+                    "brightness and ink amount. Print the colour check, find the page closest to your phone, and pick its letter.",
                 style = MaterialTheme.typography.bodyMedium,
             )
             ChoiceChips("Colour correction", PrintTone.entries, tone, { "${it.letter} · ${it.label}" }, enabled = !ctl.busy) { t ->
                 tone = t
                 PrintTone.save(context, t)
             }
-            Text(tone.note, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary)
+            Text(
+                tone.note + " · gamma ${tone.gamma ?: "driver default"}, ink ${(tone.ink * 100).toInt()}%",
+                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary,
+            )
             Text(
                 when {
-                    picture != null -> "Check sheet picture: the one you chose"
-                    photo != null -> "Check sheet picture: first photo in your job (${photo.name})"
-                    else -> "Check sheet picture: built-in colour chart"
+                    picture != null -> "Check picture: the one you chose"
+                    photo != null -> "Check picture: first photo in your job (${photo.name})"
+                    else -> "Check picture: built-in colour chart"
                 },
                 style = MaterialTheme.typography.bodyMedium,
             )
@@ -132,12 +135,12 @@ private fun PrintColourCard(vm: JobViewModel) {
                 if (picture != null) TextButton(onClick = { picture = null }, enabled = !ctl.busy) { Text("Don't use it") }
             }
             Button(
-                onClick = { ctl.printColourMatch(picture, photo, vm.settings.quality, vm.settings.paperType) },
+                onClick = { ctl.printColourCheck(picture, photo, vm.settings.quality, vm.settings.paperType) },
                 enabled = ready,
                 modifier = Modifier.fillMaxWidth(),
-            ) { Text("Print colour check sheet (1 page, A–D)") }
+            ) { Text("Print colour check (${PrintTone.entries.size} pages, A–D)") }
             Hint(
-                "One page, one print: the picture four times, once per option, on your current paper and quality. " +
+                "One page per option, the same picture on each, printed one after another (no reloading), on your current paper and quality. " +
                     "Printer driver: ${Gutenprint.DRIVER} (Canon PIXMA G3010, the same print engine as the G2010). " +
                     "Only printing changes: previews, PDFs and saved images stay exactly as they are.",
             )

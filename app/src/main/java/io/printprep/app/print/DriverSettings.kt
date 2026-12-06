@@ -5,6 +5,7 @@ import io.printprep.app.model.MarginPreset
 import io.printprep.app.model.PaperSize
 import io.printprep.app.model.PaperType
 import io.printprep.app.model.PrintSettings
+import io.printprep.app.model.PrintTone
 import io.printprep.app.model.Quality
 
 /**
@@ -16,7 +17,10 @@ object DriverSettings {
     /** The dithering used for everything except ink saver; see [options]. */
     const val DITHER = "EvenTone"
 
-    fun options(s: PrintSettings): List<Pair<String, String>> {
+    /** Gutenprint's per-ink multipliers, all set together by a colour option's [PrintTone.ink]. */
+    val INK_DENSITY = listOf("CyanDensity", "MagentaDensity", "YellowDensity", "BlackDensity")
+
+    fun options(s: PrintSettings, colour: PrintTone = PrintTone.A): List<Pair<String, String>> {
         val photoPaper = s.paperType != PaperType.PLAIN
         val blackInk = s.color == ColorMode.BLACK_ONLY || s.color == ColorMode.BW_DOCUMENT
         val media = when (s.paperType) {
@@ -44,8 +48,7 @@ object DriverSettings {
             add("Resolution" to resolution)
             add("PrintingMode" to if (blackInk) "BW" else "Color")
             add("InkType" to if (blackInk) "Gray" else "CMYK")
-            // Colour is adjusted by the app before the driver (see PrintTone), so the driver keeps
-            // its own default colour handling; no ColorCorrection is set here.
+            // The driver keeps its own ColorCorrection; brightness and ink come from the colour option below.
             add("InputImageType" to "RGB")
             add("ChannelBitDepth" to "8")
             add("JobMode" to "Job") // one job per page, framed by stp_start_job / stp_end_job (see gp_jni.c)
@@ -54,6 +57,13 @@ object DriverSettings {
             // what makes photos look coarse. Optional ("?"): the native side applies it only if
             // this driver offers it, so it can never make a page fail. Ink saver keeps the faster default.
             if (s.quality != Quality.INK_SAVER) add("?DitherAlgorithm" to DITHER)
+            // The colour option, as the driver's own Gamma and ink amounts (see PrintTone). Optional
+            // like the dithering: the native side checks each against the driver's own range.
+            colour.gamma?.let { add("?Gamma" to it.toString()) }
+            if (colour.ink != 1.0) {
+                val inks = if (blackInk) listOf("BlackDensity") else INK_DENSITY
+                inks.forEach { add("?$it" to colour.ink.toString()) }
+            }
         }
     }
 

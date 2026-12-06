@@ -2,13 +2,12 @@
  * Runs every option combination the app's DriverSettings can produce through the app's one driver
  * (bjc-PIXMA-G3010) with a generated test image, and reports whether the driver accepts it and how
  * much data it makes. Then checks that the driver is the one the app means, that the EvenTone
- * dithering the app asks for is really used, and that lighter pixels (the app's colour correction)
- * really change the printer data.
+ * dithering the app asks for is really used, and that each of the app's four colour options (the
+ * driver's own Gamma and ink amounts) is accepted, read back by the driver, and changes the data.
  */
 #include <gutenprint/gutenprint.h>
 #include <stdio.h>
 #include <string.h>
-#include <math.h>
 
 #define DRIVER "bjc-PIXMA-G3010"   /* must match Gutenprint.DRIVER in the app */
 
@@ -16,7 +15,9 @@ typedef struct { int w, h; } rep_t;
 static size_t g_bytes;
 static unsigned long long g_hash;        /* FNV-1a of the printer data, to compare runs */
 static const char *g_dither = "EvenTone"; /* what DriverSettings sends ("?DitherAlgorithm"); NULL = driver default */
-static double g_lift = 1.0;               /* >1 lightens the test image like the app's colour correction */
+static double g_gamma = 0;                /* >0: the app's colour option Gamma; 0 = driver default */
+static double g_ink = 1.0;                /* the app's colour option ink amount (all four *Density) */
+static const char *inks[] = {"CyanDensity", "MagentaDensity", "YellowDensity", "BlackDensity"};
 static char g_dither_used[64];
 static unsigned char g_head[8];
 static FILE *g_file;
@@ -36,7 +37,6 @@ static stp_image_status_t im_row(stp_image_t *i, unsigned char *d, size_t lim, i
         else if (band == 5) { unsigned char g = (unsigned char) (255 - x * 255 / r->w); c[0] = c[1] = c[2] = g; } /* grey ramp */
         else if (band >= 7 && band <= 12 && (row / 6) % 4 == 0 && x > r->w / 10 && x < r->w * 9 / 10) { c[0] = c[1] = c[2] = 0; } /* black lines */
         if (x < 4 || x >= r->w - 4 || row < 4 || row >= r->h - 4) { c[0] = c[1] = c[2] = 0; }                 /* frame */
-        if (g_lift != 1.0) for (int k = 0; k < 3; k++) c[k] = (unsigned char) (255.0 * pow(c[k] / 255.0, 1.0 / g_lift) + 0.5);
         d[x * 3] = c[0]; d[x * 3 + 1] = c[1]; d[x * 3 + 2] = c[2];
     }
     return STP_IMAGE_STATUS_OK;
@@ -102,6 +102,8 @@ static int run(const char *page, const char *media, const char *res, int bw, int
     stp_set_string_parameter(v, "JobMode", "Job");
     stp_set_boolean_parameter(v, "FullBleed", bleed);
     if (g_dither) stp_set_string_parameter(v, "DitherAlgorithm", g_dither);
+    if (g_gamma > 0) stp_set_float_parameter(v, "Gamma", g_gamma);
+    if (g_ink != 1.0) for (int i = 0; i < 4; i++) stp_set_float_parameter(v, inks[i], g_ink);
     fill_defaults(v);
     snprintf(g_dither_used, sizeof g_dither_used, "%s", stp_get_string_parameter(v, "DitherAlgorithm") ? stp_get_string_parameter(v, "DitherAlgorithm") : "(unset)");
     stp_set_outfunc(v, out);
@@ -136,13 +138,33 @@ static void write_file(const char *path, const char *res, int bw) {
     g_file = NULL;
 }
 
-/* One plain-paper standard-quality page; returns the hash of its printer data. */
-static unsigned long long page_hash(const char *dither, double lift) {
-    const char *d0 = g_dither; double l0 = g_lift;
-    g_dither = dither; g_lift = lift;
+/* One plain-paper standard-quality colour page; returns the hash of its printer data. */
+static unsigned long long page_hash(const char *dither, double gamma, double ink) {
+    const char *d0 = g_dither; double g0 = g_gamma, i0 = g_ink;
+    g_dither = dither; g_gamma = gamma; g_ink = ink;
     run("A4", "Plain", "600x600dpi", 0, 0);
-    g_dither = d0; g_lift = l0;
+    g_dither = d0; g_gamma = g0; g_ink = i0;
     return g_hash;
+}
+
+/* Describes a float setting for this driver; returns 1 if [x] is inside its range. */
+static int float_ok(const char *name, double x) {
+    const stp_printer_t *p = stp_get_printer_by_driver(DRIVER);
+    stp_vars_t *v = stp_vars_create_copy(stp_printer_get_defaults(p));
+    stp_set_driver(v, DRIVER);
+    stp_set_string_parameter(v, "PageSize", "A4");
+    stp_set_string_parameter(v, "PrintingMode", "Color");
+    stp_set_string_parameter(v, "InkType", "CMYK");
+    stp_parameter_t d;
+    stp_describe_parameter(v, name, &d);
+    int ok = d.p_type == STP_PARAMETER_TYPE_DOUBLE && x >= d.bounds.dbl.lower && x <= d.bounds.dbl.upper;
+    double now = stp_check_float_parameter(v, name, STP_PARAMETER_DEFAULTED) ? stp_get_float_parameter(v, name) : -1;
+    printf("CHECK setting %-14s %s range %g..%g, default %g, printer value %g, app value %g: %s\n", name,
+           d.p_type == STP_PARAMETER_TYPE_DOUBLE ? "number" : "NOT A NUMBER", d.bounds.dbl.lower, d.bounds.dbl.upper,
+           d.deflt.dbl, now, x, ok ? "OK" : "FAIL");
+    stp_parameter_description_destroy(&d);
+    stp_vars_destroy(v);
+    return ok;
 }
 
 /* Proof the app's choices reach the printer data. Returns the number of failed checks. */
@@ -152,21 +174,26 @@ static int verify_app_choices(void) {
     if (!p) { printf("CHECK driver %s: MISSING\n", DRIVER); return 1; }
     printf("CHECK driver %s -> \"%s\" model %d\n", DRIVER, stp_printer_get_long_name(p), stp_printer_get_model(p));
 
-    unsigned long long def = page_hash(NULL, 1.0);
+    unsigned long long def = page_hash(NULL, 0, 1.0);
     printf("CHECK default dithering = %s\n", g_dither_used);
-    unsigned long long even = page_hash("EvenTone", 1.0);
+    unsigned long long even = page_hash("EvenTone", 0, 1.0);
     int even_set = strcmp(g_dither_used, "EvenTone") == 0;
     printf("CHECK app dithering = %s (%s), data %s the default\n", g_dither_used, even_set ? "OK" : "FAIL",
            even != def ? "differs from" : "SAME AS");
     if (!even_set) bad++;
 
-    /* The app's four colour options as gamma lifts (A 1.00, B 1.25, C 1.18, D 1.45). */
-    const double lifts[] = {1.00, 1.25, 1.18, 1.45};
-    const char *names[] = {"A Natural", "B Brighter", "C Vivid", "D Light & soft"};
+    /* The app's four colour options (PrintTone): A driver default, then Gamma / ink amount. */
+    const double gammas[] = {0, 0.85, 1.00, 1.20};
+    const double inkamt[] = {1.0, 1.0, 0.90, 0.80};
+    const char *names[] = {"A Original", "B Brighter", "C Much brighter", "D Lightest"};
+    if (!float_ok("Gamma", 1.2)) bad++;
+    for (int i = 0; i < 4; i++) if (!float_ok(inks[i], 0.8)) bad++;
     unsigned long long h[4];
     for (int i = 0; i < 4; i++) {
-        h[i] = page_hash("EvenTone", lifts[i]);
-        printf("CHECK colour %-15s -> %zu bytes, hash %016llx\n", names[i], g_bytes, h[i]);
+        h[i] = page_hash("EvenTone", gammas[i], inkamt[i]);
+        printf("CHECK colour %-16s gamma %-7s ink %3.0f%% -> %zu bytes, hash %016llx\n", names[i],
+               gammas[i] > 0 ? (gammas[i] == 0.85 ? "0.85" : gammas[i] == 1.0 ? "1.00" : "1.20") : "default",
+               inkamt[i] * 100, g_bytes, h[i]);
     }
     for (int i = 0; i < 4; i++)
         for (int j = i + 1; j < 4; j++)

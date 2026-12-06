@@ -85,7 +85,11 @@ fun DiagnosticsScreen(vm: JobViewModel) {
                     )
                     appendLine("Dithering (standard quality): ${dither ?: "(driver default)"}")
                     val c = io.printprep.app.model.PrintTone.saved(context)
-                    append("Colour correction: ${c.letter} · ${c.label}")
+                    val opts = io.printprep.app.print.DriverSettings.options(io.printprep.app.model.PrintSettings(), c)
+                    append(
+                        "Colour correction: ${c.letter} · ${c.label} → driver gamma " +
+                            "${Gutenprint.effectiveSetting(opts, "Gamma") ?: "?"}, ink ${Gutenprint.effectiveSetting(opts, "CyanDensity") ?: "?"}",
+                    )
                 }
             }
         }
@@ -136,7 +140,8 @@ fun DiagnosticsScreen(vm: JobViewModel) {
                                 appendLine("Pages confirmed by printer: ${if (r.confirmedByPrinter) "yes" else "no (only sent)"}")
                                 appendLine("Driver used: ${r.driver ?: "(unknown)"}")
                                 appendLine("Dithering used: ${r.dither ?: "(driver default)"}")
-                                append("Colour correction used: ${r.colour?.let { "${it.letter} · ${it.label}" } ?: "(none)"}")
+                                appendLine("Colour correction used: ${r.colour?.let { "${it.letter} · ${it.label}" } ?: "(none)"}")
+                                append("Driver gamma / ink used: ${r.gamma ?: "?"} / ${r.ink ?: "?"}")
                             },
                             fontFamily = FontFamily.Monospace, fontSize = 12.sp,
                         )

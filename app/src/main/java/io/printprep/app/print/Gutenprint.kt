@@ -71,7 +71,7 @@ object Gutenprint {
         return DriverInfo(driver, name, model)
     }
 
-    /** The value Gutenprint will really use for string setting [key] with these [options]. */
+    /** The value Gutenprint will really use for setting [key] (text or number) with these [options]. */
     fun effectiveSetting(options: List<Pair<String, String>>, key: String, driver: String = DRIVER): String? =
         if (!initialised) null else runCatching { nativeEffectiveSetting(driver, options.flatten(), key) }.getOrNull()
 

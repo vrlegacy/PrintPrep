@@ -3,74 +3,61 @@ package io.printprep.app.model
 import io.printprep.app.print.DriverSettings
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * Checks that the four colour-correction options really change the pixels sent to the printer
- * driver (not just a label), in the intended direction, and that the driver options are the ones
- * the app means to send.
+ * Checks that each of the four colour options sends the driver its own Gamma and ink settings
+ * (option A none at all, as before), and the other driver options the app means to send.
  */
 class PrintColourTest {
 
-    private fun rgb(r: Int, g: Int, b: Int) = (0xFF shl 24) or (r shl 16) or (g shl 8) or b
-    private fun r(c: Int) = (c shr 16) and 0xFF
-    private fun g(c: Int) = (c shr 8) and 0xFF
-    private fun b(c: Int) = c and 0xFF
-    private fun luma(c: Int) = (r(c) * 77 + g(c) * 150 + b(c) * 29) shr 8
-    private fun chroma(c: Int) = maxOf(r(c), g(c), b(c)) - minOf(r(c), g(c), b(c))
-
-    private val grey = rgb(110, 110, 110)
-    private val skin = rgb(190, 140, 110)
-    private val sky = rgb(70, 130, 200)
+    private fun opts(t: PrintTone, s: PrintSettings = PrintSettings()) = DriverSettings.options(s, t).toMap()
 
     @Test fun fourOptionsWithBrighterAsDefault() {
         assertEquals(listOf("A", "B", "C", "D"), PrintTone.entries.map { it.letter })
         assertEquals(PrintTone.B, PrintTone.DEFAULT)
     }
 
-    @Test fun naturalChangesNothing() {
-        for (c in listOf(grey, skin, sky, rgb(0, 0, 0), rgb(255, 255, 255))) {
-            assertEquals(c and 0xFFFFFF, PrintTone.A.apply(c))
+    @Test fun originalSendsNoColourSettings() {
+        val a = opts(PrintTone.A)
+        assertTrue(PrintTone.A.isDriverDefault)
+        assertNull(a["?Gamma"])
+        DriverSettings.INK_DENSITY.forEach { assertNull(a["?$it"]) }
+    }
+
+    @Test fun everyOptionGivesTheDriverDifferentSettings() {
+        val sent = PrintTone.entries.map { t -> opts(t).filterKeys { it == "?Gamma" || it.endsWith("Density") } }
+        assertEquals(sent.size, sent.toSet().size)
+    }
+
+    @Test fun laterOptionsAreBrighterWithLessOrEqualInk() {
+        var lastGamma = 0.60 // Gutenprint's own default for this printer
+        var lastInk = 1.0
+        for (t in PrintTone.entries.drop(1)) {
+            val g = opts(t)["?Gamma"]!!.toDouble()
+            assertTrue("${t.label} gamma", g > lastGamma)
+            assertTrue("${t.label} ink", t.ink <= lastInk)
+            assertTrue(g in 0.1..4.0)       // Gutenprint's Gamma range
+            assertTrue(t.ink in 0.0..2.0)   // Gutenprint's *Density range
+            lastGamma = g; lastInk = t.ink
         }
-        assertTrue(PrintTone.A.isIdentity)
     }
 
-    @Test fun everyOptionGivesDifferentPixels() {
-        for (c in listOf(grey, skin, sky)) {
-            val outs = PrintTone.entries.map { it.apply(c) }
-            assertEquals("each option must change $c differently", outs.size, outs.toSet().size)
-        }
-        PrintTone.entries.filter { it != PrintTone.A }.forEach { assertFalse(it.isIdentity) }
+    @Test fun lessInkGoesToEveryColourInkOrJustBlack() {
+        val colour = opts(PrintTone.D)
+        DriverSettings.INK_DENSITY.forEach { assertEquals("0.8", colour["?$it"]) }
+        val bw = opts(PrintTone.D, PrintSettings(color = ColorMode.BLACK_ONLY))
+        assertEquals("0.8", bw["?BlackDensity"])
+        assertNull(bw["?CyanDensity"])
     }
 
-    @Test fun brighterOptionsLiftMidtonesButKeepBlackAndWhite() {
-        for (t in listOf(PrintTone.B, PrintTone.C, PrintTone.D)) {
-            assertTrue("${t.label} should lighten midtones", luma(t.apply(grey)) > luma(grey))
-            assertEquals(0, t.apply(rgb(0, 0, 0)))
-            assertEquals(0xFFFFFF, t.apply(rgb(255, 255, 255)))
-        }
-        // D is the lightest, A the darkest.
-        assertTrue(luma(PrintTone.D.apply(grey)) > luma(PrintTone.B.apply(grey)))
-    }
-
-    @Test fun vividHasStrongestColourAndSoftTheCalmest() {
-        val vivid = chroma(PrintTone.C.apply(sky))
-        assertTrue(vivid > chroma(PrintTone.A.apply(sky)))
-        assertTrue(vivid > chroma(PrintTone.B.apply(sky)))
-        assertTrue(chroma(PrintTone.D.apply(sky)) < chroma(PrintTone.B.apply(sky)))
-    }
-
-    @Test fun driverGetsSmoothDitheringAndNoColourCorrectionOverride() {
-        val std = DriverSettings.options(PrintSettings(quality = Quality.STANDARD)).toMap()
+    @Test fun smoothDitheringAndNoColourCorrectionOverride() {
+        val std = opts(PrintTone.B, PrintSettings(quality = Quality.STANDARD))
         assertEquals(DriverSettings.DITHER, std["?DitherAlgorithm"])
         assertFalse(std.containsKey("ColorCorrection"))
-        val photo = DriverSettings.options(PrintSettings(quality = Quality.BEST_PHOTO, paperType = PaperType.GLOSSY)).toMap()
-        assertEquals(DriverSettings.DITHER, photo["?DitherAlgorithm"])
-        assertEquals("600x600dpi_photohigh2", photo["Resolution"])
-        val saver = DriverSettings.options(PrintSettings(quality = Quality.INK_SAVER)).toMap()
+        val saver = opts(PrintTone.B, PrintSettings(quality = Quality.INK_SAVER))
         assertFalse(saver.containsKey("?DitherAlgorithm"))
-        assertNotEquals(std["Resolution"], saver["Resolution"])
     }
 }

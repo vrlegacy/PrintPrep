@@ -203,26 +203,61 @@ class PrintController private constructor(private val app: Application, private 
     }
 
     /**
-     * Prints the colour check sheet (see [TestPages.colourMatch]): the same picture once per colour
-     * correction option, in one ordinary print, on the paper and quality the user prints with. Uses
-     * [picture] if the user chose one, else [photo] from their job, else a built-in chart. Each panel
-     * already has its option applied, so the sheet itself is printed with no correction on top.
+     * Prints the colour check: one page per colour option ([PrintTone]), the same picture on each,
+     * each page its own job with that option's driver settings, back to back in one run (no
+     * reloading). Uses [picture] if the user chose one, else [photo] from their job, else a built-in
+     * chart, on the paper and quality the user prints with.
      */
-    fun printColourMatch(picture: Uri?, photo: JobItem?, quality: Quality, paperType: PaperType) {
+    fun printColourCheck(picture: Uri?, photo: JobItem?, quality: Quality, paperType: PaperType) {
         if (busy) return
+        val options = PrintTone.entries
+        cancelFlag.set(false)
+        ui = PrintUi.Running("Colour check", 0, options.size, "Preparing", 0f)
+        PrintService.start(app)
         scope.launch {
-            val item = withContext(Dispatchers.Default) {
-                val chosen = picture?.let { runCatching { store.importUris(listOf(it)).items.firstOrNull() }.getOrNull() } ?: photo
-                val pic = chosen?.let { runCatching { store.decode(it, 1200, useCache = false) }.getOrNull() }
-                val bmp = TestPages.colourMatch(pic)
-                pic?.recycle()
-                store.saveBitmapItem(bmp, "Colour check", ItemKind.WEB_PAGE).also { bmp.recycle() }
+            try {
+                val items = withContext(Dispatchers.Default) {
+                    val chosen = picture?.let { runCatching { store.importUris(listOf(it)).items.firstOrNull() }.getOrNull() } ?: photo
+                    val pic = chosen?.let { runCatching { store.decode(it, 1600, useCache = false) }.getOrNull() }
+                    val list = options.map { o ->
+                        val bmp = TestPages.colourCheckPage(pic, o)
+                        store.saveBitmapItem(bmp, "Colour check ${o.letter}", ItemKind.WEB_PAGE).also { bmp.recycle() }
+                    }
+                    pic?.recycle()
+                    list
+                }
+                val used = mutableListOf<String>()
+                for ((i, o) in options.withIndex()) {
+                    if (cancelFlag.get()) throw PrintCancelled()
+                    val s = PrintSettings(
+                        margin = MarginPreset.DEFAULT, quality = quality, paperType = paperType,
+                        lastPageFirst = false, toneOverride = o,
+                    )
+                    val label = "Colour check ${i + 1}/${options.size}: ${o.letter} ${o.label}"
+                    val r = runner.printSheets(
+                        LayoutEngine.plan(listOf(items[i]), s).sheets, s, rotate180 = false,
+                        onProgress = { p -> ui = PrintUi.Running(label, p.page, p.total, p.stage, p.fraction, p.notice, p.printed) },
+                        isCancelled = { cancelFlag.get() },
+                    )
+                    lastReport = r
+                    used.add("${o.letter}: gamma ${r.gamma ?: "?"}, ink ${r.ink ?: "?"}")
+                }
+                printer.refresh()
+                ui = PrintUi.Done(
+                    "Printed ${options.size} colour check pages. Pick the letter closest to your phone in Settings." +
+                        "\nDriver settings used — " + used.joinToString("; "),
+                )
+            } catch (e: PrinterReportedProblem) {
+                lastReport = e.report
+                printer.refresh()
+                ui = PrintUi.Failed(e.message ?: "The printer reports a problem.")
+            } catch (e: PrintCancelled) {
+                clearPrinter()
+                ui = PrintUi.Failed("Colour check cancelled.")
+            } catch (e: Throwable) {
+                clearPrinter()
+                ui = PrintUi.Failed(e.message ?: "Colour check failed.")
             }
-            val s = PrintSettings(
-                margin = MarginPreset.DEFAULT, quality = quality, paperType = paperType,
-                lastPageFirst = false, toneOverride = PrintTone.A,
-            )
-            print(LayoutEngine.plan(listOf(item), s), s)
         }
     }
 
@@ -273,6 +308,7 @@ class PrintController private constructor(private val app: Application, private 
     private fun usedLine(r: JobReport): String = buildString {
         append("\nDriver: ").append(r.driver?.longName ?: Gutenprint.DRIVER)
         r.colour?.let { append(" · Colour: ").append(it.letter).append(" ").append(it.label) }
+        r.gamma?.let { append(" (gamma ").append(it).append(", ink ").append(r.ink ?: "1").append(")") }
     }
 
     private fun sentLine(r: JobReport): String =
