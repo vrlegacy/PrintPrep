@@ -73,6 +73,13 @@ release. Pushes that only change `windows/` don't build or release Android.
 2. Download `PrintPrep-Windows-0.1.n.exe` and run it. Windows SmartScreen may warn because the app
    isn't signed: choose **More info → Run anyway**.
 
+**Updates from inside the app** (from 0.1.6 on): when PrintPrep starts, and with **Settings →
+Check for updates**, it looks for the newest *PrintPrep for Windows* release (Android releases are
+ignored). If there is a newer one it asks, downloads the exe next to the running one, swaps them and
+restarts; print options are kept. The previous exe is left as `*.old` and deleted on the next start.
+If PrintPrep runs from a folder it can't write to, the new exe is saved to Downloads instead. A
+version you say "No" to isn't offered again at start-up (Check for updates still offers it).
+
 ## Build it yourself on Windows
 
 Needs Windows 10 (1809) or later and the [.NET 10 SDK](https://dotnet.microsoft.com/download).
@@ -105,6 +112,7 @@ windows/
     Storage/IMediaStore.cs   where originals live; LocalFileStore reads files where they are
     Storage/DriveLibrary.cs  the shared library in Google Drive, DriveMediaStore, RoutingStore
     Driver/DriverCapabilities.cs  the driver's own options, mapped to and from PrintPrep's settings
+    Updates/ReleaseFeed.cs   finds the newest Windows build on the Releases page
   src/PrintPrep.App/         the WPF app
     Media/MediaDecoder.cs    photos via WIC (EXIF rotation applied), PDFs via Windows.Data.Pdf
     Rendering/               SheetRenderer (one drawing for preview and print), ColorFilter
@@ -112,8 +120,9 @@ windows/
                              (DriverSync), print tickets and sending (WindowsPrinter), two-sided
                              flow (PrintJob), test page
     Library/                 Google sign-in (GoogleAuth) and the shared library's state (SharedLibrary)
+    Updating/                in-app updates: download, swap the exe, restart (Updater, UpdatePrompt)
     Views/                   the screens and the options tabs
-  tests/PrintPrep.Core.Tests/  layout engine, settings, driver options and Drive client tests
+  tests/PrintPrep.Core.Tests/  layout engine, settings, driver options, Drive client and update tests
 ```
 
 ## Shared library

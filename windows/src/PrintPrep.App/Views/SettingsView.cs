@@ -3,6 +3,7 @@ using System.Windows;
 using System.Windows.Controls;
 using PrintPrep.App.Library;
 using PrintPrep.App.Printing;
+using PrintPrep.App.Updating;
 using PrintPrep.Core.Driver;
 
 namespace PrintPrep.App.Views;
@@ -14,6 +15,7 @@ public sealed class SettingsView : UserControl
     private readonly Form form = new();
     private readonly ComboBox printers = new() { MinWidth = 320, Margin = new Thickness(0, 0, 8, 0) };
     private string? testStatus;
+    private string? updateStatus;
     private bool fillingPrinters;
 
     public SettingsView(AppState state)
@@ -87,6 +89,18 @@ public sealed class SettingsView : UserControl
         form.Heading("About");
         var version = Assembly.GetExecutingAssembly().GetName().Version;
         form.Hint($"PrintPrep for Windows {version?.ToString(3) ?? ""}. Settings are saved in {AppState.PrefsPath}.");
+
+        form.Heading("Updates");
+        form.Button("Check for updates", () => _ = UpdatePrompt.CheckAsync(state, Window.GetWindow(this) ?? Application.Current.MainWindow,
+            quiet: false, m =>
+            {
+                updateStatus = m;
+                form.Refresh();
+            }));
+        form.DynamicHint(() => updateStatus);
+        form.Switch("Check for updates when PrintPrep starts", () => state.Prefs.CheckForUpdates,
+            v => state.UpdatePrefs(p => p with { CheckForUpdates = v }),
+            hint: "New Windows builds come from the PrintPrep Releases page on GitHub. PrintPrep downloads the new version, replaces itself and restarts; nothing else to install.");
 
         Content = new ScrollViewer { Content = form.Panel, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
 

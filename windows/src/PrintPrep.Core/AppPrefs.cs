@@ -29,6 +29,12 @@ public sealed record AppPrefs
     /// </summary>
     public bool SaveAddedToLibrary { get; init; } = true;
 
+    /// <summary>Look for a newer Windows build on the Releases page when PrintPrep starts.</summary>
+    public bool CheckForUpdates { get; init; } = true;
+
+    /// <summary>A version the user said "No" to: the start-up check doesn't offer it again.</summary>
+    public string? SkippedUpdate { get; init; }
+
     private static readonly JsonSerializerOptions Json = new()
     {
         WriteIndented = true,

@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.Windows;
 using System.Windows.Controls;
+using PrintPrep.App.Updating;
 using PrintPrep.App.Views;
 
 namespace PrintPrep.App;
@@ -35,6 +36,8 @@ public partial class MainWindow : Window
         {
             state.Driver.Load();
             state.Driver.PullFromPrinter();
+            Updater.CleanUp();
+            if (state.Prefs.CheckForUpdates) _ = UpdatePrompt.CheckAsync(state, this, quiet: true);
         };
         Activated += (_, _) => state.Driver.PullFromPrinter();
     }
