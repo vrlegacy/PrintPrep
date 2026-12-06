@@ -20,6 +20,9 @@ public sealed class AppState
     public MediaDecoder Decoder { get; }
     public WindowsPrinter Printer { get; }
 
+    /// <summary>The printer driver's options and the sync with its Printing Preferences.</summary>
+    public DriverSync Driver { get; }
+
     public AppPrefs Prefs { get; private set; }
     public IReadOnlyList<JobItem> Items { get; private set; } = [];
     public PrintSettings Settings { get; private set; }
@@ -45,6 +48,7 @@ public sealed class AppState
         Printer = new WindowsPrinter(Decoder);
         Prefs = AppPrefs.Load(PrefsPath);
         Settings = Prefs.RememberSettings ? Prefs.Print : new PrintSettings();
+        Driver = new DriverSync(this);
     }
 
     public void Navigate(Screen screen) => NavigateRequested?.Invoke(screen);
@@ -66,8 +70,11 @@ public sealed class AppState
 
     public void UpdatePrefs(Func<AppPrefs, AppPrefs> change)
     {
+        var before = Prefs;
         Prefs = change(Prefs);
         SavePrefs();
+        if (Prefs.PrinterName != before.PrinterName) Driver.Load();
+        if (Prefs.SyncPrinterPreferences && !before.SyncPrinterPreferences) Driver.Push();
     }
 
     public void SavePrefs()

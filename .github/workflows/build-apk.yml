@@ -96,7 +96,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: build-${{ github.run_number }}
-          name: PrintPrep build ${{ github.run_number }}
-          body: "Commit ${{ github.sha }}: ${{ github.event.head_commit.message }}"
+          name: PrintPrep for Android 0.2.${{ github.run_number }} (build ${{ github.run_number }})
+          body: "Android app 0.2.${{ github.run_number }}. Commit ${{ github.sha }}: ${{ github.event.head_commit.message }}"
           files: PrintPrep-${{ github.run_number }}.apk
           make_latest: true

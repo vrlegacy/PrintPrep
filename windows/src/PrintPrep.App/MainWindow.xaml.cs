@@ -27,6 +27,15 @@ public partial class MainWindow : Window
         state.SettingsChanged += UpdateSummary;
         UpdateSummary();
         ShowScreen(Screen.Media);
+
+        // Read Canon's driver options and its current Printing Preferences once the window is up; and
+        // again whenever the user comes back to PrintPrep (they may have changed them in Canon's dialog).
+        Loaded += (_, _) =>
+        {
+            state.Driver.Load();
+            state.Driver.PullFromPrinter();
+        };
+        Activated += (_, _) => state.Driver.PullFromPrinter();
     }
 
     private void ShowScreen(Screen screen)

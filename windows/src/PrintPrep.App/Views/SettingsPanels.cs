@@ -1,4 +1,5 @@
 using PrintPrep.Core;
+using PrintPrep.Core.Driver;
 
 namespace PrintPrep.App.Views;
 
@@ -69,8 +70,15 @@ public static class SettingsPanels
         QualityChoice(f, state, "Print quality");
         f.Hint("Follows colour: Standard for colour, Ink saver for black and white. You can change it.");
         CopiesStepper(f, state);
+        DriverSummary(f, state);
         return f;
     }
+
+    /// <summary>What Canon's driver will be told, in its own words, so the app and Canon's dialog can be compared.</summary>
+    private static void DriverSummary(Form f, AppState state) =>
+        f.DynamicHint(() => state.Driver.Summary(S(state), state.Plan.Landscape) is { } line
+            ? $"Canon driver settings for this job:\n{line}"
+            : null, boxed: true);
 
     private static Form Layout(AppState state)
     {
@@ -99,7 +107,7 @@ public static class SettingsPanels
         f.Slider("Scale", 25, 200, 5, () => S(state).ScalePercent,
             v => state.Update(s => s with { ScalePercent = (int)(Math.Round(v / 5) * 5) }), v => $"{v:0}%");
         Margins(f, state);
-        f.Hint("Borderless needs photo paper; most printers still leave a tiny edge on plain paper. If the edges come out white, turn on Borderless printing in the Canon Preferences of the print dialog.",
+        f.Hint("Borderless needs photo paper; most printers still leave a tiny edge on plain paper. PrintPrep turns on Canon's Borderless Printing for this.",
             visible: () => S(state).Margin == MarginPreset.None);
         return f;
     }
@@ -111,16 +119,30 @@ public static class SettingsPanels
             p => state.Update(s => s with { Paper = p }));
         f.Choice("Paper type", Enum.GetValues<PaperType>(), t => t.Label(), () => S(state).PaperType,
             t => state.Update(s => s.WithPaperType(t)));
+        f.DynamicChoice("Canon Media Type", () => MediaTypeNames(state),
+            () => state.Driver.Caps?.Choose(S(state), state.Plan.Landscape).MediaType?.DisplayName,
+            name =>
+            {
+                var option = state.Driver.Caps?.Options(DriverCapabilities.MediaType).FirstOrDefault(o => o.DisplayName == name);
+                if (option != null) state.Update(s => s.WithDriverMediaType(name, DriverCapabilities.InferPaperType(option)));
+            },
+            visible: () => MediaTypeNames(state).Count > 0);
+        f.Hint("The paper list from Canon's own driver. Picking a paper type above chooses the closest one here; pick here for an exact Canon paper.",
+            visible: () => MediaTypeNames(state).Count > 0);
         QualityChoice(f, state, "Quality");
-        f.DynamicHint(() => $"Ink use: {S(state).Quality.InkHint()}. Paper size, paper type, quality and colour are passed to the Canon driver and shown in the print dialog; anything you change there wins.");
+        f.DynamicHint(() => $"Ink use: {S(state).Quality.InkHint()}.");
+        DriverSummary(f, state);
         return f;
     }
+
+    private static IReadOnlyList<string> MediaTypeNames(AppState state) =>
+        state.Driver.Caps?.Options(DriverCapabilities.MediaType).Select(o => o.DisplayName).ToList() ?? [];
 
     private static Form Colour(AppState state)
     {
         var f = new Form();
         f.Choice("Colour", Enum.GetValues<ColorMode>(), c => c.Label(), () => S(state).Color, state.SetColor);
-        f.Hint("Previews in black and white. When printing, the Canon driver is asked to use black ink only.",
+        f.Hint("Previews in black and white. When printing, Canon's driver is set to grayscale/black.",
             visible: () => S(state).Color == ColorMode.BlackOnly);
         f.Slider("Brightness", -0.5, 0.5, 0.05, () => S(state).Brightness,
             v => state.Update(s => s with { Brightness = Math.Round(v, 2) }), v => $"{v * 100:0}");

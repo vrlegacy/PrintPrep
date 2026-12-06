@@ -2,6 +2,7 @@ using System.Reflection;
 using System.Windows;
 using System.Windows.Controls;
 using PrintPrep.App.Printing;
+using PrintPrep.Core.Driver;
 
 namespace PrintPrep.App.Views;
 
@@ -29,10 +30,23 @@ public sealed class SettingsView : UserControl
         row.Children.Add(printers);
         row.Children.Add(refresh);
         form.Custom(row);
-        form.Hint("PrintPrep opens the Windows print dialog on this printer. For the G2010, pick the printer that uses Canon's own driver (usually “Canon G2010 series”); its Preferences button in the print dialog has Canon's paper, quality and borderless settings.");
+        form.Hint("PrintPrep prints straight through this printer's own driver. For the G2010, pick the printer that uses Canon's driver (usually “Canon G2010 series”).");
+        form.DynamicHint(() => state.Driver.PrinterName == null ? null
+            : $"Driver: {state.Driver.DriverName ?? "unknown"}" +
+              (state.Driver.Caps is { } caps
+                  ? $"\nMedia types from the driver: {string.Join(", ", caps.Options(DriverCapabilities.MediaType).Select(o => o.DisplayName))}" +
+                    $"\nPrint qualities: {string.Join(", ", caps.Options(DriverCapabilities.Quality).Select(o => o.DisplayName))}"
+                  : "\nThe driver's option lists couldn't be read; standard settings are used."));
+        form.Switch("Open Canon's settings before each print", () => state.Prefs.ShowDriverDialog,
+            v => state.UpdatePrefs(p => p with { ShowDriverDialog = v }),
+            hint: "Print opens Canon's own Printing Preferences, already filled in from PrintPrep, so you can check or change them. Off: Print sends the job straight away.");
+        form.Switch("Keep Canon's Printing Preferences in step with PrintPrep", () => state.Prefs.SyncPrinterPreferences,
+            v => state.UpdatePrefs(p => p with { SyncPrinterPreferences = v }),
+            hint: "Changes in PrintPrep (paper size, media type, quality, colour, borderless, orientation) are written to the printer's Printing Preferences, and changes made there come back into PrintPrep. Other apps printing to this printer start from these settings too.");
+        form.DynamicHint(() => string.IsNullOrEmpty(state.Driver.Status) ? null : state.Driver.Status);
         form.Button("Print a test page", () =>
         {
-            PrintJob.PrintTestPage(state, m =>
+            PrintJob.PrintTestPage(state, Window.GetWindow(this) ?? Application.Current.MainWindow, m =>
             {
                 testStatus = m;
                 form.Refresh();
@@ -65,7 +79,15 @@ public sealed class SettingsView : UserControl
 
         Content = new ScrollViewer { Content = form.Panel, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
 
-        refresh.Click += (_, _) => FillPrinters();
+        refresh.Click += (_, _) =>
+        {
+            FillPrinters();
+            state.Driver.Load();
+        };
+        state.Driver.Changed += () =>
+        {
+            if (IsVisible) form.Refresh();
+        };
         printers.SelectionChanged += (_, _) =>
         {
             if (fillingPrinters || printers.SelectedItem is not string name) return;

@@ -176,6 +176,11 @@ public sealed record PrintSettings
     public PaperSize Paper { get; init; } = PaperSize.A4;
     public PaperType PaperType { get; init; } = PaperType.Plain;
     public Quality Quality { get; init; } = Quality.Standard;
+    /// <summary>
+    /// The exact Media Type picked from the printer driver's own list (its display name), or null to
+    /// use the driver's closest match for <see cref="PaperType"/>.
+    /// </summary>
+    public string? DriverMediaType { get; init; }
 
     // Colour
     public ColorMode Color { get; init; } = ColorMode.Color;
@@ -210,10 +215,14 @@ public sealed record PrintSettings
     public PrintSettings WithPaperType(PaperType t) => this with
     {
         PaperType = t,
+        DriverMediaType = null,
         Quality = t != PaperType.Plain && Quality < Quality.Photo ? Quality.Photo
             : t == PaperType.Plain && Quality >= Quality.Photo ? Quality.Standard
             : Quality,
     };
+
+    /// <summary>An exact driver Media Type; <paramref name="kind"/> is what kind of paper it is.</summary>
+    public PrintSettings WithDriverMediaType(string name, PaperType kind) => WithPaperType(kind) with { DriverMediaType = name };
 
     /// <summary>Layout, switching to Fill for fixed-size cells (passport photos should fill their frame).</summary>
     public PrintSettings WithLayout(LayoutPreset preset) => this with

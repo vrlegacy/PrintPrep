@@ -86,6 +86,13 @@ public sealed class PrepView : UserControl
         };
         var actions = new StackPanel { Margin = new Thickness(18, 10, 18, 16) };
         actions.Children.Add(status);
+        var canon = new Button
+        {
+            Content = "Canon printer settings…", HorizontalAlignment = HorizontalAlignment.Stretch, Margin = new Thickness(0, 0, 0, 8),
+            ToolTip = "Open Canon's own Printing Preferences, filled in from PrintPrep. What you choose there comes back here.",
+        };
+        canon.Click += (_, _) => OpenCanonSettings();
+        actions.Children.Add(canon);
         actions.Children.Add(printButton);
         var actionsBorder = new Border
         {
@@ -123,6 +130,7 @@ public sealed class PrepView : UserControl
 
         state.ItemsChanged += OnChanged;
         state.SettingsChanged += OnChanged;
+        state.Driver.Changed += OnChanged;
         IsVisibleChanged += (_, _) =>
         {
             if (IsVisible && dirty) OnChanged();
@@ -198,6 +206,21 @@ public sealed class PrepView : UserControl
         catch (Exception e)
         {
             status.Text = $"Preview failed: {e.Message}";
+        }
+    }
+
+    private void OpenCanonSettings()
+    {
+        try
+        {
+            if (state.Driver.ShowDriverSettings(Owner, out var queue, out _) && queue != null)
+            {
+                status.Text = $"Using the settings from {queue.FullName}'s Printing Preferences.";
+            }
+        }
+        catch (Exception e)
+        {
+            status.Text = $"Couldn't open the printer's settings: {e.Message}";
         }
     }
 

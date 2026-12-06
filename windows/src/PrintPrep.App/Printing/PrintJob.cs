@@ -1,3 +1,4 @@
+using System.Printing;
 using System.Windows;
 using System.Windows.Input;
 using PrintPrep.App.Rendering;
@@ -6,22 +7,49 @@ using PrintPrep.Core;
 namespace PrintPrep.App.Printing;
 
 /// <summary>
-/// The whole print flow: Windows print dialog → pages at print resolution → the driver. Two-sided jobs
-/// print the fronts, ask the user to flip the stack (the G2010 can't print both sides itself), then the backs.
+/// The whole print flow: Canon's own Printing Preferences (filled in from PrintPrep) → pages at print
+/// resolution → straight to Canon's driver. Two-sided jobs print the fronts, ask the user to flip the
+/// stack (the G2010 can't print both sides itself), then the backs.
 /// </summary>
 public static class PrintJob
 {
     public static async Task RunAsync(AppState state, Window owner, Action<string?> status)
     {
+        if (state.Plan.Sheets.Count == 0) return;
+        var driver = state.Driver;
+        if (driver.PrinterName == null) driver.Load();
+
+        PrintQueue? queue;
+        PrintTicket? ticket;
+        if (state.Prefs.ShowDriverDialog)
+        {
+            // Canon's window first; what the user confirms there comes back into PrintPrep (paper, quality, …).
+            try
+            {
+                if (!driver.ShowDriverSettings(owner, out queue, out ticket)) return;
+            }
+            catch (Exception e)
+            {
+                MessageBox.Show(owner, $"Couldn't open the printer's settings: {e.Message}", "PrintPrep", MessageBoxButton.OK, MessageBoxImage.Error);
+                return;
+            }
+        }
+        else
+        {
+            queue = WindowsPrinter.FindQueue(driver.PrinterName);
+            ticket = queue != null ? WindowsPrinter.BuildTicket(queue, driver.Caps, state.Settings, state.Plan.Landscape) : null;
+        }
+        if (queue == null || ticket == null)
+        {
+            MessageBox.Show(owner, "No printer found. Check the printer in Settings.", "PrintPrep", MessageBoxButton.OK, MessageBoxImage.Warning);
+            return;
+        }
+
+        // Settings may have changed in Canon's window, so lay out again.
         var plan = state.Plan;
         var s = state.Settings;
         if (plan.Sheets.Count == 0) return;
-
-        var printerName = WindowsPrinter.PreferredPrinter(state.Prefs.PrinterName);
-        var dialog = WindowsPrinter.AskPrinter(printerName, s, plan.Landscape);
-        if (dialog == null) return;
-        var chosen = SafeName(dialog);
-        if (chosen != null && chosen != state.Prefs.PrinterName) state.UpdatePrefs(p => p with { PrinterName = chosen });
+        var name = queue.FullName;
 
         var progress = new Progress<string>(m => status(m));
         Mouse.OverrideCursor = Cursors.Wait;
@@ -34,8 +62,8 @@ public static class PrintJob
                 var order = LayoutEngine.OneSidedOrder(plan, s);
                 var doc = await state.Printer.BuildDocumentAsync(order, s, rotate180: false, blank, progress);
                 status("Sending to the printer…");
-                WindowsPrinter.Send(dialog, doc, JobName(state, plan));
-                status($"Sent {order.Count} page(s) to {chosen ?? "the printer"}.");
+                WindowsPrinter.Send(queue, ticket, doc, JobName(state, plan));
+                status($"Sent {order.Count} page(s) to {name}.");
                 return;
             }
 
@@ -43,7 +71,7 @@ public static class PrintJob
             var fronts = two.Pass1.Select(n => byNumber[n]).ToList();
             var frontsDoc = await state.Printer.BuildDocumentAsync(fronts, s, rotate180: false, blank, progress);
             status("Sending the fronts…");
-            WindowsPrinter.Send(dialog, frontsDoc, JobName(state, plan) + " (fronts)");
+            WindowsPrinter.Send(queue, ticket, frontsDoc, JobName(state, plan) + " (fronts)");
 
             if (two.Pass2.Count == 0)
             {
@@ -58,7 +86,7 @@ public static class PrintJob
             var flip = s.Duplex == Duplex.ShortEdge ? "short" : "long";
             var answer = MessageBox.Show(owner,
                 $"The fronts are printing.\n\nWhen they have all come out, take the stack, flip it over on its {flip} edge " +
-                $"and put it back in the rear tray, printed side as the G2010 needs it.{blankNote}\n\nClick OK to print the backs.",
+                $"and put it back in the rear tray.{blankNote}\n\nClick OK to print the backs.",
                 "Flip the paper for the backs", MessageBoxButton.OKCancel, MessageBoxImage.Information);
             if (answer != MessageBoxResult.OK)
             {
@@ -72,8 +100,8 @@ public static class PrintJob
                 .ToList();
             var backsDoc = await state.Printer.BuildDocumentAsync(backs, s, two.RotateBacks, blank, progress);
             status("Sending the backs…");
-            WindowsPrinter.Send(dialog, backsDoc, JobName(state, plan) + " (backs)");
-            status($"Sent {fronts.Count} front(s) and {backs.Count} back(s).");
+            WindowsPrinter.Send(queue, ticket, backsDoc, JobName(state, plan) + " (backs)");
+            status($"Sent {fronts.Count} front(s) and {backs.Count} back(s) to {name}.");
         }
         catch (Exception e)
         {
@@ -86,37 +114,35 @@ public static class PrintJob
         }
     }
 
-    /// <summary>Prints the test page through the dialog, so it goes through the chosen driver.</summary>
-    public static void PrintTestPage(AppState state, Action<string?> status)
+    /// <summary>Prints the test page through Canon's driver (and Canon's window first, if that's turned on).</summary>
+    public static void PrintTestPage(AppState state, Window owner, Action<string?> status)
     {
-        var printerName = WindowsPrinter.PreferredPrinter(state.Prefs.PrinterName);
-        var settings = new PrintSettings { Margin = MarginPreset.Default, Quality = Quality.Standard };
-        var dialog = WindowsPrinter.AskPrinter(printerName, settings, landscape: false);
-        if (dialog == null) return;
-        var name = SafeName(dialog) ?? "the printer";
+        var driver = state.Driver;
+        if (driver.PrinterName == null) driver.Load();
+        var queue = WindowsPrinter.FindQueue(driver.PrinterName);
+        if (queue == null)
+        {
+            status("No printer found.");
+            return;
+        }
         try
         {
+            var settings = new PrintSettings { Margin = MarginPreset.Default, Quality = Quality.Standard };
+            var ticket = WindowsPrinter.BuildTicket(queue, driver.Caps, settings, landscape: false);
+            if (state.Prefs.ShowDriverDialog)
+            {
+                ticket = DriverDialog.Show(owner, queue.FullName, ticket);
+                if (ticket == null) return;
+            }
             var doc = new System.Windows.Documents.FixedDocument();
             doc.DocumentPaginator.PageSize = TestPage.A4;
-            doc.Pages.Add(WindowsPrinter.PageOf(TestPage.Draw(name), TestPage.A4, rotate180: false));
-            WindowsPrinter.Send(dialog, doc, "PrintPrep test page");
-            status($"Test page sent to {name}.");
+            doc.Pages.Add(WindowsPrinter.PageOf(TestPage.Draw($"{queue.FullName} ({WindowsPrinter.DriverName(queue)})"), TestPage.A4, rotate180: false));
+            WindowsPrinter.Send(queue, ticket, doc, "PrintPrep test page");
+            status($"Test page sent to {queue.FullName}.");
         }
         catch (Exception e)
         {
             status($"Test page failed: {e.Message}");
-        }
-    }
-
-    private static string? SafeName(System.Windows.Controls.PrintDialog dialog)
-    {
-        try
-        {
-            return dialog.PrintQueue?.FullName;
-        }
-        catch (Exception)
-        {
-            return null;
         }
     }
 

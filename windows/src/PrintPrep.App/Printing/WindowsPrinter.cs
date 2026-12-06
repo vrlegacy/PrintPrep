@@ -1,24 +1,29 @@
+using System.IO;
 using System.Printing;
+using System.Text;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Documents;
 using System.Windows.Media;
-using System.Windows.Media.Imaging;
 using PrintPrep.App.Media;
 using PrintPrep.App.Rendering;
 using PrintPrep.Core;
+using PrintPrep.Core.Driver;
 
 namespace PrintPrep.App.Printing;
 
 /// <summary>
-/// Sends laid-out sheets to the Windows print system. The user picks the printer in the normal
-/// Windows print dialog, whose Preferences button opens Canon's own driver settings; the job then
-/// goes through that driver, so colour and paper handling are Canon's.
+/// Talks to the installed printer driver (Canon's own G2010 driver) through the Windows print system:
+/// reads what the driver offers, builds print tickets in the driver's own terms, and sends pages
+/// straight to it. No Windows print dialog is involved.
 /// </summary>
 public sealed class WindowsPrinter(MediaDecoder decoder)
 {
     /// <summary>Print resolution for photos: the G2010's driver works at 300/600 dpi.</summary>
     public const int PrintDpi = 300;
+
+    private static readonly EnumeratedPrintQueueTypes[] QueueTypes =
+        [EnumeratedPrintQueueTypes.Local, EnumeratedPrintQueueTypes.Connections];
 
     /// <summary>Names of the printers installed on this PC, default first.</summary>
     public static IReadOnlyList<string> InstalledPrinters()
@@ -26,9 +31,7 @@ public sealed class WindowsPrinter(MediaDecoder decoder)
         try
         {
             using var server = new LocalPrintServer();
-            var names = server.GetPrintQueues(new[] { EnumeratedPrintQueueTypes.Local, EnumeratedPrintQueueTypes.Connections })
-                .Select(q => q.FullName)
-                .ToList();
+            var names = server.GetPrintQueues(QueueTypes).Select(q => q.FullName).ToList();
             var def = DefaultPrinterName();
             if (def != null && names.Remove(def)) names.Insert(0, def);
             return names;
@@ -51,7 +54,7 @@ public sealed class WindowsPrinter(MediaDecoder decoder)
         }
     }
 
-    /// <summary>The printer to open the dialog on: the saved one, else a Canon G2010, else the default.</summary>
+    /// <summary>The printer to use: the saved one, else a Canon G2010, else any Canon, else the Windows default.</summary>
     public static string? PreferredPrinter(string? saved)
     {
         var all = InstalledPrinters();
@@ -61,14 +64,13 @@ public sealed class WindowsPrinter(MediaDecoder decoder)
             ?? DefaultPrinterName();
     }
 
-    private static PrintQueue? FindQueue(string? name)
+    public static PrintQueue? FindQueue(string? name)
     {
         if (string.IsNullOrEmpty(name)) return null;
         try
         {
             var server = new LocalPrintServer();
-            return server.GetPrintQueues(new[] { EnumeratedPrintQueueTypes.Local, EnumeratedPrintQueueTypes.Connections })
-                .FirstOrDefault(q => q.FullName == name);
+            return server.GetPrintQueues(QueueTypes).FirstOrDefault(q => q.FullName == name);
         }
         catch (Exception)
         {
@@ -76,82 +78,103 @@ public sealed class WindowsPrinter(MediaDecoder decoder)
         }
     }
 
-    /// <summary>
-    /// Shows the Windows print dialog on <paramref name="printerName"/>, preset from the job's settings.
-    /// Returns null if the user cancelled. What they change in the dialog (or in Canon's Preferences) wins.
-    /// </summary>
-    public static PrintDialog? AskPrinter(string? printerName, PrintSettings s, bool landscape)
+    /// <summary>The driver's options (media types, qualities, …) as the driver itself lists them.</summary>
+    public static DriverCapabilities? LoadCapabilities(PrintQueue queue)
     {
-        var dialog = new PrintDialog { UserPageRangeEnabled = false };
-        var queue = FindQueue(printerName);
-        if (queue != null) dialog.PrintQueue = queue;
         try
         {
-            queue = dialog.PrintQueue;
+            using var xml = queue.GetPrintCapabilitiesAsXml();
+            return DriverCapabilities.Parse(xml);
         }
         catch (Exception)
         {
-            // No printer installed: the dialog itself says so.
+            return null;
         }
-        dialog.PrintTicket = TicketFor(queue, s, landscape);
-        return dialog.ShowDialog() == true ? dialog : null;
+    }
+
+    public static string DriverName(PrintQueue queue)
+    {
+        try
+        {
+            return queue.QueueDriver.Name;
+        }
+        catch (Exception)
+        {
+            return "unknown driver";
+        }
+    }
+
+    public static string TicketXml(PrintTicket ticket)
+    {
+        using var stream = ticket.GetXmlStream();
+        using var reader = new StreamReader(stream);
+        return reader.ReadToEnd();
     }
 
     /// <summary>
-    /// A print ticket asking the driver for the job's paper, orientation, paper type, quality, colour and
-    /// borderless printing. Drivers that don't understand a setting ignore it; the dialog shows the result.
+    /// The printer's current Printing Preferences with the job's settings put in, in the driver's own
+    /// options (e.g. Canon's "Photo Paper Plus Glossy II"). Everything PrintPrep doesn't set stays as it
+    /// is in the driver. Copies stay at 1: PrintPrep lays copies out itself.
     /// </summary>
-    public static PrintTicket TicketFor(PrintQueue? queue, PrintSettings s, bool landscape)
+    public static PrintTicket BuildTicket(PrintQueue queue, DriverCapabilities? caps, PrintSettings s, bool landscape)
     {
-        PrintTicket ticket;
+        PrintTicket baseTicket;
         try
         {
-            ticket = queue?.UserPrintTicket?.Clone() ?? new PrintTicket();
+            baseTicket = queue.UserPrintTicket ?? queue.DefaultPrintTicket ?? new PrintTicket();
         }
         catch (Exception)
         {
-            ticket = new PrintTicket();
+            baseTicket = new PrintTicket();
         }
 
-        ticket.PageMediaSize = s.Paper == PaperSize.A4
+        var delta = caps != null ? DriverTicket(caps, s, landscape) : PublicTicket(s, landscape);
+        delta.CopyCount = 1;
+        try
+        {
+            return queue.MergeAndValidatePrintTicket(baseTicket, delta).ValidatedPrintTicket;
+        }
+        catch (Exception)
+        {
+            return delta;
+        }
+    }
+
+    private static PrintTicket DriverTicket(DriverCapabilities caps, PrintSettings s, bool landscape)
+    {
+        var xml = caps.DeltaTicketXml(caps.Choose(s, landscape).All);
+        return new PrintTicket(new MemoryStream(Encoding.UTF8.GetBytes(xml)));
+    }
+
+    /// <summary>For a driver whose capabilities can't be read: the standard Print Schema values.</summary>
+    private static PrintTicket PublicTicket(PrintSettings s, bool landscape) => new()
+    {
+        PageMediaSize = s.Paper == PaperSize.A4
             ? new PageMediaSize(PageMediaSizeName.ISOA4, 210 * SheetRenderer.DipPerMm, 297 * SheetRenderer.DipPerMm)
-            : new PageMediaSize(PageMediaSizeName.NorthAmerica4x6, 4 * 96.0, 6 * 96.0);
-        ticket.PageOrientation = landscape ? PageOrientation.Landscape : PageOrientation.Portrait;
-        ticket.PageMediaType = s.PaperType switch
+            : new PageMediaSize(PageMediaSizeName.NorthAmerica4x6, 4 * 96.0, 6 * 96.0),
+        PageOrientation = landscape ? PageOrientation.Landscape : PageOrientation.Portrait,
+        PageMediaType = s.PaperType switch
         {
             Core.PaperType.Glossy => PageMediaType.PhotographicGlossy,
             Core.PaperType.Matte => PageMediaType.PhotographicMatte,
             Core.PaperType.OtherPhoto => PageMediaType.Photographic,
             _ => PageMediaType.Plain,
-        };
-        ticket.OutputQuality = s.Quality switch
+        },
+        OutputQuality = s.Quality switch
         {
             Core.Quality.InkSaver => OutputQuality.Draft,
             Core.Quality.High => OutputQuality.High,
             Core.Quality.Photo or Core.Quality.BestPhoto => OutputQuality.Photographic,
             _ => OutputQuality.Normal,
-        };
-        ticket.OutputColor = s.Color switch
+        },
+        OutputColor = s.Color switch
         {
             ColorMode.Color => OutputColor.Color,
             ColorMode.Grayscale => OutputColor.Grayscale,
             _ => OutputColor.Monochrome,
-        };
-        ticket.PageBorderless = s.MarginMm <= 0 ? PageBorderless.Borderless : PageBorderless.None;
-        // Copies and two-sided are laid out by PrintPrep itself (collation and the G2010's manual flip).
-        ticket.CopyCount = 1;
-        ticket.Duplexing = Duplexing.OneSided;
-
-        if (queue == null) return ticket;
-        try
-        {
-            return queue.MergeAndValidatePrintTicket(queue.UserPrintTicket, ticket).ValidatedPrintTicket;
-        }
-        catch (Exception)
-        {
-            return ticket;
-        }
-    }
+        },
+        PageBorderless = s.MarginMm <= 0 ? PageBorderless.Borderless : PageBorderless.None,
+    };
 
     /// <summary>
     /// Loads every photo at print resolution and builds the pages. A <see cref="TwoSidedPlan.BlankBack"/>
@@ -206,7 +229,18 @@ public sealed class WindowsPrinter(MediaDecoder decoder)
         return new PageContent { Child = page };
     }
 
-    /// <summary>Sends a document to the printer chosen in <paramref name="dialog"/>.</summary>
-    public static void Send(PrintDialog dialog, FixedDocument doc, string jobName) =>
-        dialog.PrintDocument(doc.DocumentPaginator, jobName);
+    /// <summary>Sends a document straight to the printer's driver with <paramref name="ticket"/>.</summary>
+    public static void Send(PrintQueue queue, PrintTicket ticket, FixedDocument doc, string jobName)
+    {
+        try
+        {
+            queue.CurrentJobSettings.Description = jobName;
+        }
+        catch (Exception)
+        {
+            // The job name is only cosmetic.
+        }
+        var writer = PrintQueue.CreateXpsDocumentWriter(queue);
+        writer.Write(doc.DocumentPaginator, ticket);
+    }
 }

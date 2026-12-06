@@ -20,37 +20,55 @@ original quality) is not built yet; see [Phase 2](#phase-2-shared-storage).
 4. **Settings**: which printer to use, a test page, whether to remember print options, and where
    media is read from.
 
-## Printing
+## Printing: Canon's own driver and settings
 
-**Print** opens the normal Windows print dialog on the saved printer (or the first one with
-"G2010" in its name, or the Windows default). The dialog is preset from the job: paper size,
-orientation, paper type, quality, colour and borderless. Its **Preferences** button opens Canon's
-own settings; anything you change there wins. The pages then go through the Canon driver.
+PrintPrep doesn't use the Windows print dialog. It works with the printer's own driver (for the
+G2010, Canon's driver that is already installed):
 
-- **Copies and collation** are laid out by PrintPrep, so leave Copies at 1 in the Windows dialog.
-- **Two-sided**: the G2010 can't print both sides itself. PrintPrep prints the fronts, then asks
-  you to flip the stack and reload it, then prints the backs, like the Android app.
+- **Canon's settings window.** Print opens Canon's own **Printing Preferences** (Quick Setup,
+  Main, Page Setup, Maintenance), already filled in from PrintPrep: Media Type, Print Quality,
+  Printer Paper Size, Orientation, Borderless Printing and Grayscale Printing. Change anything
+  there and click OK: the job prints with exactly those settings, and the changes come back into
+  PrintPrep so the preview matches. **Canon printer settings…** on the print-prep screen opens the
+  same window without printing. To print without the window, turn off *Open Canon's settings
+  before each print* in Settings.
+- **Canon's own option names.** PrintPrep reads the lists from the driver itself. The Paper &
+  quality tab shows Canon's Media Types (e.g. "Photo Paper Plus Glossy II") to pick exactly, and
+  each tab ends with the Canon settings the job will use.
+- **Kept in step.** With *Keep Canon's Printing Preferences in step with PrintPrep* on (the
+  default), each change in PrintPrep is written to the printer's Printing Preferences, so Canon's
+  window shows the same choices wherever it is opened in Windows. Changes made there come back
+  into PrintPrep when you switch back to it. Other apps printing to the G2010 start from these
+  settings too.
+- **Copies and two-sided** are laid out by PrintPrep, so Canon's Copies stays at 1. The G2010 can't
+  print both sides itself: PrintPrep prints the fronts, asks you to flip the stack, then prints the
+  backs, like the Android app.
 - **Last page first** (on by default) leaves page 1 on top of the G2010's face-up stack.
-- **Borderless**: with Margins set to None, PrintPrep asks the driver for borderless printing. If
-  the edges still come out white, turn on borderless in Canon's Preferences.
-- The colour adjustments (black and white, brightness, contrast) are applied to the pixels before
-  printing, so the preview matches the page.
+- The colour adjustments (brightness, contrast) are applied to the pixels before printing, so the
+  preview matches the page.
 
 To check the printer, use **Settings → Print a test page**: colour and grey bars, a 150 mm ruler
-and frames 3 and 5 mm from the edge.
+and frames 3 and 5 mm from the edge. Settings also shows the driver's name and the media types
+and qualities it offers.
 
-## Get the app
+## Versions and downloads
 
-Every push that changes `windows/` runs the **Build Windows app** GitHub Actions workflow
-(`.github/workflows/build-windows.yml`). It runs the tests and builds a self-contained
-`PrintPrep.exe`, which needs no .NET install.
+Windows and Android are versioned and released separately:
 
-1. Open the repository's **Actions** tab and choose the latest **Build Windows app** run.
-2. Download the **PrintPrep-windows-x64** artifact (a zip) and unzip it.
-3. Run `PrintPrep.exe`. Windows SmartScreen may warn because the app isn't signed: choose
-   **More info → Run anyway**.
+| App | Version | Release name | Tag |
+| --- | --- | --- | --- |
+| Windows | 0.1.*n* (Windows build number) | PrintPrep for Windows 0.1.*n* | `windows-v0.1.n` |
+| Android | 0.2.*n* (APK build number) | PrintPrep for Android 0.2.*n* (build *n*) | `build-n` |
 
-You can also run the workflow by hand from the Actions tab (**Run workflow**).
+Every push to `main` that changes `windows/` runs **Build Windows app**
+(`.github/workflows/build-windows.yml`): it runs the tests, builds a self-contained
+`PrintPrep-Windows-0.1.n.exe` (no .NET install needed) and publishes it as its own release.
+Windows releases are never marked "Latest", because the Android app's updater installs the latest
+release. Pushes that only change `windows/` don't build or release Android.
+
+1. Open the repository's **Releases** page and pick the newest **PrintPrep for Windows** release.
+2. Download `PrintPrep-Windows-0.1.n.exe` and run it. Windows SmartScreen may warn because the app
+   isn't signed: choose **More info → Run anyway**.
 
 ## Build it yourself on Windows
 
@@ -82,10 +100,13 @@ windows/
     LayoutEngine.cs          layout maths, ported from Android's LayoutEngine.kt
     AppPrefs.cs              settings file (%APPDATA%\PrintPrep\settings.json)
     Storage/IMediaStore.cs   where originals live; LocalFileStore for phase 1
+    Driver/DriverCapabilities.cs  the driver's own options, mapped to and from PrintPrep's settings
   src/PrintPrep.App/         the WPF app
     Media/MediaDecoder.cs    photos via WIC (EXIF rotation applied), PDFs via Windows.Data.Pdf
     Rendering/               SheetRenderer (one drawing for preview and print), ColorFilter
-    Printing/                print dialog, print ticket, two-sided flow, test page
+    Printing/                Canon's settings window (DriverDialog), Printing Preferences sync
+                             (DriverSync), print tickets and sending (WindowsPrinter), two-sided
+                             flow (PrintJob), test page
     Views/                   the four screens and the options tabs
   tests/PrintPrep.Core.Tests/  layout engine and settings tests
 ```

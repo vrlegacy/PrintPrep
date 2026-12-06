@@ -112,6 +112,42 @@ public sealed class Form
         });
     }
 
+    /// <summary>Like <see cref="Choice{T}"/>, for a list that can change (e.g. the printer driver's own options).</summary>
+    public void DynamicChoice(string label, Func<IReadOnlyList<string>> options, Func<string?> get, Action<string> set,
+        Func<bool>? visible = null)
+    {
+        var group = Group(label);
+        var wrap = new WrapPanel();
+        group.Children.Add(wrap);
+        Add(group, visible);
+        var groupName = "g" + Guid.NewGuid().ToString("N");
+        var chip = (Style)Application.Current.FindResource("Chip");
+        var shown = new List<string>();
+        var buttons = new List<(RadioButton Button, string Option)>();
+        refreshers.Add(() =>
+        {
+            var now = options();
+            if (!now.SequenceEqual(shown))
+            {
+                shown = now.ToList();
+                wrap.Children.Clear();
+                buttons.Clear();
+                foreach (var option in shown)
+                {
+                    var rb = new RadioButton { Content = option, GroupName = groupName, Style = chip };
+                    rb.Checked += (_, _) =>
+                    {
+                        if (!refreshing) set(option);
+                    };
+                    wrap.Children.Add(rb);
+                    buttons.Add((rb, option));
+                }
+            }
+            var current = get();
+            foreach (var (rb, option) in buttons) rb.IsChecked = option == current;
+        });
+    }
+
     public void Switch(string label, Func<bool> get, Action<bool> set, string? hint = null,
         Func<bool>? visible = null, Func<bool>? enabled = null)
     {

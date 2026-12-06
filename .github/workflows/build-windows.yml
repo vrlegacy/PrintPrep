@@ -12,7 +12,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build:
@@ -20,6 +20,9 @@ jobs:
     defaults:
       run:
         working-directory: windows
+    env:
+      # Windows has its own version line, separate from Android's (0.2.<APK build>).
+      VERSION: 0.1.${{ github.run_number }}
     steps:
       - uses: actions/checkout@v5
 
@@ -34,10 +37,24 @@ jobs:
         run: >
           dotnet publish src/PrintPrep.App/PrintPrep.App.csproj -c Release -r win-x64
           --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true
-          -p:DebugType=none -o publish
+          -p:DebugType=none -p:Version=${{ env.VERSION }} -o publish
+
+      - name: Name the exe
+        run: Copy-Item publish/PrintPrep.exe "PrintPrep-Windows-$env:VERSION.exe"
 
       - uses: actions/upload-artifact@v4
         with:
-          name: PrintPrep-windows-x64
-          path: windows/publish/
+          name: PrintPrep-Windows-${{ env.VERSION }}
+          path: windows/PrintPrep-Windows-${{ env.VERSION }}.exe
           if-no-files-found: error
+
+      # Its own release, never marked "latest": the Android app's updater reads the latest release.
+      - name: Publish to Releases
+        if: github.ref == 'refs/heads/main'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: windows-v${{ env.VERSION }}
+          name: PrintPrep for Windows ${{ env.VERSION }}
+          body: "Windows app ${{ env.VERSION }}. Download PrintPrep-Windows-${{ env.VERSION }}.exe and run it (no install needed). Commit ${{ github.sha }}: ${{ github.event.head_commit.message }}"
+          files: windows/PrintPrep-Windows-${{ env.VERSION }}.exe
+          make_latest: false

@@ -14,6 +14,15 @@ public sealed record AppPrefs
 
     public PrintSettings Print { get; init; } = new();
 
+    /// <summary>Open Canon's own Printing Preferences, filled in from PrintPrep, before each print.</summary>
+    public bool ShowDriverDialog { get; init; } = true;
+
+    /// <summary>
+    /// Keep the printer's Printing Preferences (what Canon's dialog shows anywhere in Windows) in step
+    /// with PrintPrep: changes in the app are written there, changes made there come back into the app.
+    /// </summary>
+    public bool SyncPrinterPreferences { get; init; } = true;
+
     private static readonly JsonSerializerOptions Json = new()
     {
         WriteIndented = true,
