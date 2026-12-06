@@ -76,8 +76,17 @@ fun DiagnosticsScreen(vm: JobViewModel) {
             }
             details = text.trimEnd()
             driver = withContext(Dispatchers.IO) {
-                val d = io.printprep.app.model.CanonDriver.saved(context)
-                Gutenprint.ensureReady(context, d.id) ?: "Gutenprint ${Gutenprint.version()} · driver ${d.id} (${d.label}) ready"
+                Gutenprint.ensureReady(context) ?: buildString {
+                    // What Gutenprint itself resolves the app's one driver to — not just its name.
+                    appendLine("Gutenprint ${Gutenprint.version()}")
+                    appendLine("Driver: ${Gutenprint.driverInfo() ?: "${Gutenprint.DRIVER} (no details)"}")
+                    val dither = Gutenprint.effectiveSetting(
+                        io.printprep.app.print.DriverSettings.options(io.printprep.app.model.PrintSettings()), "DitherAlgorithm",
+                    )
+                    appendLine("Dithering (standard quality): ${dither ?: "(driver default)"}")
+                    val c = io.printprep.app.model.PrintTone.saved(context)
+                    append("Colour correction: ${c.letter} · ${c.label}")
+                }
             }
         }
     }
@@ -124,7 +133,10 @@ fun DiagnosticsScreen(vm: JobViewModel) {
                                 appendLine("Data starts: ${r.header}")
                                 appendLine("Port status after: ${r.statusAfter?.let { "0x%02X · %s".format(it.raw, it.summary) } ?: "(not reported)"}")
                                 appendLine("Printer said: ${r.printerSaid?.let { "${it.status}${if (it.detail.isNotEmpty()) " / ${it.detail}" else ""}${if (it.code.isNotEmpty()) " / code ${it.code}" else ""}" } ?: "(no status replies)"}")
-                                append("Pages confirmed by printer: ${if (r.confirmedByPrinter) "yes" else "no (only sent)"}")
+                                appendLine("Pages confirmed by printer: ${if (r.confirmedByPrinter) "yes" else "no (only sent)"}")
+                                appendLine("Driver used: ${r.driver ?: "(unknown)"}")
+                                appendLine("Dithering used: ${r.dither ?: "(driver default)"}")
+                                append("Colour correction used: ${r.colour?.let { "${it.letter} · ${it.label}" } ?: "(none)"}")
                             },
                             fontFamily = FontFamily.Monospace, fontSize = 12.sp,
                         )

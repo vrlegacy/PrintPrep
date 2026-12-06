@@ -14,8 +14,17 @@ fun interface RowSource {
  */
 object Gutenprint {
 
-    /** Gutenprint has no G2010 entry; the G2000 series driver is the long-standing default for it. */
-    const val G2010_DRIVER = "bjc-G2000-series"
+    /**
+     * The one driver the app prints with. Gutenprint has no G2010 entry; the G3010 is the same
+     * printer with Wi-Fi added. (Gutenprint 5.3.5 gives every G-series name the same printer
+     * definition, model 17001000, so this is the closest name, not a different colour profile.)
+     */
+    const val DRIVER = "bjc-PIXMA-G3010"
+
+    /** What Gutenprint resolves [DRIVER] to, as shown in diagnostics and after each print. */
+    data class DriverInfo(val id: String, val longName: String, val model: Int) {
+        override fun toString() = "$id → $longName (Gutenprint model $model)"
+    }
 
     private var loaded: Boolean? = null
     @Volatile private var initialised = false
@@ -34,7 +43,7 @@ object Gutenprint {
      * or null when ready. The driver is checked on every call so a newly-selected one is verified.
      */
     @Synchronized
-    fun ensureReady(context: Context, driver: String = G2010_DRIVER): String? {
+    fun ensureReady(context: Context, driver: String = DRIVER): String? {
         if (!available) return "This build doesn't include the printer driver. Install the APK from the GitHub build."
         if (!initialised) {
             val dir = File(context.filesDir, "gutenprint")
@@ -52,6 +61,19 @@ object Gutenprint {
         if (!nativeHasDriver(driver)) return "The selected printer driver ($driver) isn't available in this build."
         return null
     }
+
+    /** Gutenprint's own record for [driver]; null if not loaded or unknown. Call after [ensureReady]. */
+    fun driverInfo(driver: String = DRIVER): DriverInfo? {
+        if (!initialised) return null
+        val raw = runCatching { nativeDriverInfo(driver) }.getOrNull() ?: return null
+        val name = raw.substringBeforeLast('|')
+        val model = raw.substringAfterLast('|').toIntOrNull() ?: return null
+        return DriverInfo(driver, name, model)
+    }
+
+    /** The value Gutenprint will really use for string setting [key] with these [options]. */
+    fun effectiveSetting(options: List<Pair<String, String>>, key: String, driver: String = DRIVER): String? =
+        if (!initialised) null else runCatching { nativeEffectiveSetting(driver, options.flatten(), key) }.getOrNull()
 
     fun version(): String = if (available) runCatching { nativeVersion() }.getOrDefault("?") else "not included"
 
@@ -96,6 +118,8 @@ object Gutenprint {
     @JvmStatic private external fun nativeInit(dataPath: String): Boolean
     @JvmStatic private external fun nativeVersion(): String
     @JvmStatic private external fun nativeHasDriver(driver: String): Boolean
+    @JvmStatic private external fun nativeDriverInfo(driver: String): String?
+    @JvmStatic private external fun nativeEffectiveSetting(driver: String, kv: Array<String>, key: String): String?
     @JvmStatic private external fun nativeImageableArea(driver: String, kv: Array<String>): DoubleArray?
     @JvmStatic private external fun nativePrintPage(
         driver: String, kv: Array<String>,

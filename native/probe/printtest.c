@@ -1,15 +1,23 @@
 /*
- * Runs every option combination the app's DriverSettings can produce through the G2000 driver
- * with a generated test image, and reports whether the driver accepts it and how much data it makes.
+ * Runs every option combination the app's DriverSettings can produce through the app's one driver
+ * (bjc-PIXMA-G3010) with a generated test image, and reports whether the driver accepts it and how
+ * much data it makes. Then checks that the driver is the one the app means, that the EvenTone
+ * dithering the app asks for is really used, and that lighter pixels (the app's colour correction)
+ * really change the printer data.
  */
 #include <gutenprint/gutenprint.h>
 #include <stdio.h>
 #include <string.h>
+#include <math.h>
 
-#define DRIVER "bjc-G2000-series"
+#define DRIVER "bjc-PIXMA-G3010"   /* must match Gutenprint.DRIVER in the app */
 
 typedef struct { int w, h; } rep_t;
 static size_t g_bytes;
+static unsigned long long g_hash;        /* FNV-1a of the printer data, to compare runs */
+static const char *g_dither = "EvenTone"; /* what DriverSettings sends ("?DitherAlgorithm"); NULL = driver default */
+static double g_lift = 1.0;               /* >1 lightens the test image like the app's colour correction */
+static char g_dither_used[64];
 static unsigned char g_head[8];
 static FILE *g_file;
 
@@ -28,6 +36,7 @@ static stp_image_status_t im_row(stp_image_t *i, unsigned char *d, size_t lim, i
         else if (band == 5) { unsigned char g = (unsigned char) (255 - x * 255 / r->w); c[0] = c[1] = c[2] = g; } /* grey ramp */
         else if (band >= 7 && band <= 12 && (row / 6) % 4 == 0 && x > r->w / 10 && x < r->w * 9 / 10) { c[0] = c[1] = c[2] = 0; } /* black lines */
         if (x < 4 || x >= r->w - 4 || row < 4 || row >= r->h - 4) { c[0] = c[1] = c[2] = 0; }                 /* frame */
+        if (g_lift != 1.0) for (int k = 0; k < 3; k++) c[k] = (unsigned char) (255.0 * pow(c[k] / 255.0, 1.0 / g_lift) + 0.5);
         d[x * 3] = c[0]; d[x * 3 + 1] = c[1]; d[x * 3 + 2] = c[2];
     }
     return STP_IMAGE_STATUS_OK;
@@ -36,6 +45,7 @@ static void out(void *d, const char *b, size_t n) {
     (void) d;
     if (g_bytes < 8) memcpy(g_head + g_bytes, b, n < 8 - g_bytes ? n : 8 - g_bytes);
     g_bytes += n;
+    for (size_t i = 0; i < n; i++) { g_hash ^= (unsigned char) b[i]; g_hash *= 1099511628211ULL; }
     if (g_file) fwrite(b, 1, n, g_file);
 }
 static void err(void *d, const char *b, size_t n) { (void) d; fwrite(b, 1, n, stderr); }
@@ -91,7 +101,9 @@ static int run(const char *page, const char *media, const char *res, int bw, int
     stp_set_string_parameter(v, "ChannelBitDepth", "8");
     stp_set_string_parameter(v, "JobMode", "Job");
     stp_set_boolean_parameter(v, "FullBleed", bleed);
+    if (g_dither) stp_set_string_parameter(v, "DitherAlgorithm", g_dither);
     fill_defaults(v);
+    snprintf(g_dither_used, sizeof g_dither_used, "%s", stp_get_string_parameter(v, "DitherAlgorithm") ? stp_get_string_parameter(v, "DitherAlgorithm") : "(unset)");
     stp_set_outfunc(v, out);
     stp_set_outdata(v, NULL);
     stp_set_errfunc(v, err);
@@ -102,6 +114,7 @@ static int run(const char *page, const char *media, const char *res, int bw, int
     rep_t rep = { (int) ((r - l) / 72 * 75), (int) ((b - t) / 72 * 75) }; /* 75 dpi image keeps the test fast */
     stp_image_t im = { im_noop, im_noop, im_w, im_h, im_row, im_app, im_noop, &rep };
     g_bytes = 0;
+    g_hash = 1469598103934665603ULL;
     int ok = stp_verify(v);
     if (ok) {
         ok = stp_start_job(v, &im);       /* Canon G-series XML start-of-job block */
@@ -121,6 +134,45 @@ static void write_file(const char *path, const char *res, int bw) {
     run("A4", "Plain", res, bw, 0);
     fclose(g_file);
     g_file = NULL;
+}
+
+/* One plain-paper standard-quality page; returns the hash of its printer data. */
+static unsigned long long page_hash(const char *dither, double lift) {
+    const char *d0 = g_dither; double l0 = g_lift;
+    g_dither = dither; g_lift = lift;
+    run("A4", "Plain", "600x600dpi", 0, 0);
+    g_dither = d0; g_lift = l0;
+    return g_hash;
+}
+
+/* Proof the app's choices reach the printer data. Returns the number of failed checks. */
+static int verify_app_choices(void) {
+    int bad = 0;
+    const stp_printer_t *p = stp_get_printer_by_driver(DRIVER);
+    if (!p) { printf("CHECK driver %s: MISSING\n", DRIVER); return 1; }
+    printf("CHECK driver %s -> \"%s\" model %d\n", DRIVER, stp_printer_get_long_name(p), stp_printer_get_model(p));
+
+    unsigned long long def = page_hash(NULL, 1.0);
+    printf("CHECK default dithering = %s\n", g_dither_used);
+    unsigned long long even = page_hash("EvenTone", 1.0);
+    int even_set = strcmp(g_dither_used, "EvenTone") == 0;
+    printf("CHECK app dithering = %s (%s), data %s the default\n", g_dither_used, even_set ? "OK" : "FAIL",
+           even != def ? "differs from" : "SAME AS");
+    if (!even_set) bad++;
+
+    /* The app's four colour options as gamma lifts (A 1.00, B 1.25, C 1.18, D 1.45). */
+    const double lifts[] = {1.00, 1.25, 1.18, 1.45};
+    const char *names[] = {"A Natural", "B Brighter", "C Vivid", "D Light & soft"};
+    unsigned long long h[4];
+    for (int i = 0; i < 4; i++) {
+        h[i] = page_hash("EvenTone", lifts[i]);
+        printf("CHECK colour %-15s -> %zu bytes, hash %016llx\n", names[i], g_bytes, h[i]);
+    }
+    for (int i = 0; i < 4; i++)
+        for (int j = i + 1; j < 4; j++)
+            if (h[i] == h[j]) { printf("CHECK FAIL: %s and %s give identical printer data\n", names[i], names[j]); bad++; }
+    if (!bad) printf("CHECK all four colour options give different printer data\n");
+    return bad;
 }
 
 int main(int argc, char **argv) {
@@ -149,5 +201,7 @@ int main(int argc, char **argv) {
         if (!run("w288h432", media[m], plain ? "600x600dpi" : "600x600dpi_photo", 0, !plain)) fails++;
     }
     printf("\n%d of %d combinations failed\n", fails, total);
-    return fails ? 1 : 0;
+    printf("\n");
+    int bad = verify_app_choices();
+    return fails || bad ? 1 : 0;
 }

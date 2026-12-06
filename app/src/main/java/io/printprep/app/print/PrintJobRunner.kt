@@ -8,8 +8,6 @@ import android.graphics.ColorMatrixColorFilter
 import io.printprep.app.data.ImageStore
 import io.printprep.app.engine.Sheet
 import io.printprep.app.engine.SheetRenderer
-import io.printprep.app.model.CanonDriver
-import io.printprep.app.model.ColorCorrect
 import io.printprep.app.model.JobItem
 import io.printprep.app.model.PrintSettings
 import io.printprep.app.model.PrintTone
@@ -34,6 +32,12 @@ data class JobReport(
     val printerSaid: CanonStatus? = null,
     /** True when the printer itself reported each page finished; false when we only know it was sent. */
     val confirmedByPrinter: Boolean = false,
+    /** The Gutenprint printer definition every page was made with (proof of the driver used). */
+    val driver: Gutenprint.DriverInfo? = null,
+    /** Dithering Gutenprint actually used, read back from the driver's settings. */
+    val dither: String? = null,
+    /** The colour correction applied to the pixels (see [PrintTone]). */
+    val colour: PrintTone? = null,
 )
 
 /** Progress of one pass: [page] is 1-based; [fraction] covers the whole pass. */
@@ -62,12 +66,14 @@ class PrintJobRunner(private val context: Context, private val store: ImageStore
         rotate180: Boolean,
         onProgress: (PrintProgress) -> Unit,
         isCancelled: () -> Boolean,
-        driver: String = CanonDriver.saved(context).id,
-        correction: ColorCorrect = ColorCorrect.saved(context),
     ): JobReport = withContext(Dispatchers.IO) {
+        // Always the one driver; every page below is made with exactly this id.
+        val driver = Gutenprint.DRIVER
         Gutenprint.ensureReady(context, driver)?.let { throw IOException(it) }
         if (printer.state !is PrinterState.Ready) throw IOException("The printer isn't ready. Plug it in, switch it on and allow USB access.")
-        val options = DriverSettings.options(s, correction)
+        val options = DriverSettings.options(s)
+        val driverInfo = Gutenprint.driverInfo(driver)
+        val dither = Gutenprint.effectiveSetting(options, "DitherAlgorithm", driver)
         val area = Gutenprint.imageableArea(driver, options)
             ?: throw IOException("The printer driver couldn't work out the page size.")
         val pageWpt = area[0]; val pageHpt = area[1]
@@ -187,7 +193,12 @@ class PrintJobRunner(private val context: Context, private val store: ImageStore
             cache.clear()
         }
         val after = runCatching { printer.readStatus() }.getOrNull()
-        val report = JobReport(total, totalBytes, header, after, keep.takeIf { it.exists() }, lastStatus, confirmedByPrinter = !noBackChannel)
+        val report = JobReport(
+            total, totalBytes, header, after, keep.takeIf { it.exists() }, lastStatus, confirmedByPrinter = !noBackChannel,
+            driver = driverInfo, dither = dither,
+            // A test sheet with its own fixed colour (the check sheet) isn't the user's correction.
+            colour = if (s.toneOverride == null) tone else null,
+        )
         if (after != null && (after.paperEmpty || after.error)) {
             throw PrinterReportedProblem(report, "The data was sent, but the printer reports: ${after.summary}.")
         }

@@ -75,7 +75,7 @@ fun PrinterOpsScreen(vm: JobViewModel) {
                         Text("Clear a stuck job (stop & reset)")
                     }
                     OutlinedButton(onClick = { vm.selectTab(io.printprep.app.Screen.Settings) }, modifier = Modifier.fillMaxWidth()) {
-                        Text("Wrong colours? Driver & colour tests →")
+                        Text("Prints too dark or dull? Colour correction →")
                     }
                     OpStatus(ctl.ui)
                 }

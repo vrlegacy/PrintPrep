@@ -5,19 +5,21 @@ import kotlin.math.pow
 import kotlin.math.roundToInt
 
 /**
- * Print-time tone matching. Ink on paper spreads ("dot gain"), so the same picture comes out darker
- * and punchier on paper than on screen, and the open-source driver doesn't compensate the way
- * Canon's own driver does. These steps lift the midtones (and optionally calm colours) only when
- * printing; the user picks the one that matches the original from a printed colour-match sheet.
- * [A] changes nothing. Previews, PDFs and saved images are never affected.
+ * The print colour correction, shown in Settings as four options. Ink on paper spreads ("dot
+ * gain"), so the same picture comes out darker and duller on paper than on screen, and the
+ * open-source driver doesn't compensate the way Canon's own driver does. Each option rewrites the
+ * picture's RGB values just before they go to the driver ([apply], used by the print renderer and
+ * the colour check sheet), so the choice really changes the ink laid down. [A] changes nothing.
+ * Previews, PDFs and saved images are never affected.
+ *
+ * [gamma] above 1 lifts the midtones (lighter, without washing out black or white); [saturation]
+ * above 1 makes colours stronger, below 1 calmer.
  */
-enum class PrintTone(val letter: String, val label: String, val gamma: Float, val saturation: Float) {
-    A("A", "No change", 1.00f, 1.00f),
-    B("B", "Slightly lighter", 1.12f, 1.00f),
-    C("C", "Lighter", 1.25f, 1.00f),
-    D("D", "Much lighter", 1.40f, 1.00f),
-    E("E", "Lighter, softer colour", 1.25f, 0.90f),
-    F("F", "Much lighter, softer colour", 1.40f, 0.85f);
+enum class PrintTone(val letter: String, val label: String, val note: String, val gamma: Float, val saturation: Float) {
+    A("A", "Natural", "Exactly the picture's own colours", 1.00f, 1.00f),
+    B("B", "Brighter", "Lifts the dark look of ink on paper (recommended)", 1.25f, 1.08f),
+    C("C", "Vivid", "Brighter with stronger colours", 1.18f, 1.30f),
+    D("D", "Light & soft", "Much lighter, calmer colours, for dark photos", 1.45f, 0.95f);
 
     val isIdentity: Boolean get() = gamma == 1f && saturation == 1f
 
@@ -41,11 +43,14 @@ enum class PrintTone(val letter: String, val label: String, val gamma: Float, va
     }
 
     companion object {
-        private const val KEY = "printTone"
+        /** Prints come out darker than the screen, so new installs start one step lighter. */
+        val DEFAULT = B
+        // New key: the old six-step tone and five-mode correction settings don't carry over.
+        private const val KEY = "printColour"
 
         fun saved(context: Context): PrintTone =
             context.getSharedPreferences("printprep", Context.MODE_PRIVATE).getString(KEY, null)
-                ?.let { n -> entries.firstOrNull { it.name == n } } ?: A
+                ?.let { n -> entries.firstOrNull { it.name == n } } ?: DEFAULT
 
         fun save(context: Context, t: PrintTone) {
             context.getSharedPreferences("printprep", Context.MODE_PRIVATE).edit().putString(KEY, t.name).apply()

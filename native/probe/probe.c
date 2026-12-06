@@ -37,13 +37,13 @@ int main(int argc, char **argv) {
         const stp_printer_t *p = stp_get_printer_by_index(i);
         const char *d = stp_printer_get_driver(p);
         const char *ln = stp_printer_get_long_name(p);
-        if (strstr(d, "canon-g") || strstr(ln, "G20") || strstr(ln, "G10")) {
+        if (strstr(d, "canon-g") || strstr(ln, "G20") || strstr(ln, "G10") || strstr(ln, "G30")) {
             printf("PRINTER %s | %s | family=%s\n", d, ln, stp_printer_get_family(p));
             if (!driver && (strstr(ln, "G2010") || strstr(d, "g2010"))) driver = d;
         }
     }
-    /* Gutenprint has no G2010 entry; G2010 owners use the G2000 series driver. */
-    if (!driver) driver = "bjc-G2000-series";
+    /* Gutenprint has no G2010 entry; the app prints with the G3010 (same print engine). */
+    if (!driver) driver = "bjc-PIXMA-G3010"; /* the app's one driver (Gutenprint.DRIVER) */
     const stp_printer_t *p = stp_get_printer_by_driver(driver);
     if (!p) { printf("No driver %s\n", driver); return 1; }
     printf("\n== Parameters for %s\n", driver);

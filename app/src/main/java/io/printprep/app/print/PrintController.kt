@@ -9,8 +9,6 @@ import io.printprep.app.data.ImageStore
 import io.printprep.app.engine.LayoutEngine
 import io.printprep.app.engine.PrintPlan
 import io.printprep.app.engine.Sheet
-import io.printprep.app.model.CanonDriver
-import io.printprep.app.model.ColorCorrect
 import io.printprep.app.model.ColorMode
 import io.printprep.app.model.Duplex
 import io.printprep.app.model.FitMode
@@ -46,11 +44,6 @@ sealed interface PrintUi {
     }
     /** Fronts are done: the user flips the stack, then continues. */
     data class WaitingFlip(val backs: List<Int>, val blankBackSheet: Int?, val isSetupTest: Boolean) : PrintUi
-    /**
-     * Driver comparison, between passes: the user puts the same sheets ([sheets], by tone letter,
-     * first one in front) back in the rear tray, then continues with pass [nextPass] ([nextDriver]).
-     */
-    data class WaitingReload(val nextPass: Int, val passes: Int, val nextDriver: String, val sheets: List<String>) : PrintUi
     /** The setup test has printed: ask the two questions. */
     data object SetupQuestions : PrintUi
     /** [jobPrinted] is true only for the user's own job (not a test/colour-match/setup print). */
@@ -103,20 +96,6 @@ class PrintController private constructor(private val app: Application, private 
         if (ui is PrintUi.WaitingFlip) {
             pendingBacks = null
             ui = PrintUi.Failed("Two-sided printing stopped after the fronts. The backs weren't printed.")
-        }
-        (ui as? PrintUi.WaitingReload)?.let { w ->
-            endComparison()
-            ui = PrintUi.Failed("Driver comparison stopped after ${w.nextPass - 1} of ${w.passes} passes. The boxes already printed are still usable.")
-        }
-    }
-
-    /** The "Continue" step after a pause: the backs of a two-sided job, or the next comparison pass. */
-    fun continueWaiting() {
-        if (ui is PrintUi.WaitingReload) {
-            cancelFlag.set(false)
-            runComparisonPass()
-        } else {
-            continueAfterFlip()
         }
     }
 
@@ -224,248 +203,26 @@ class PrintController private constructor(private val app: Application, private 
     }
 
     /**
-     * Prints the colour-match sheet (see [TestPages.colourMatch]) on the paper and quality the user
-     * prints with, using [photo] from their job if there is one. The sheet is printed without tone.
+     * Prints the colour check sheet (see [TestPages.colourMatch]): the same picture once per colour
+     * correction option, in one ordinary print, on the paper and quality the user prints with. Uses
+     * [picture] if the user chose one, else [photo] from their job, else a built-in chart. Each panel
+     * already has its option applied, so the sheet itself is printed with no correction on top.
      */
-    fun printColourMatch(photo: JobItem?, quality: Quality, paperType: io.printprep.app.model.PaperType) {
+    fun printColourMatch(picture: Uri?, photo: JobItem?, quality: Quality, paperType: PaperType) {
         if (busy) return
         scope.launch {
             val item = withContext(Dispatchers.Default) {
-                val pic = photo?.let { runCatching { store.decode(it, 900, useCache = false) }.getOrNull() }
+                val chosen = picture?.let { runCatching { store.importUris(listOf(it)).items.firstOrNull() }.getOrNull() } ?: photo
+                val pic = chosen?.let { runCatching { store.decode(it, 1200, useCache = false) }.getOrNull() }
                 val bmp = TestPages.colourMatch(pic)
                 pic?.recycle()
-                store.saveBitmapItem(bmp, "Colour match", ItemKind.WEB_PAGE).also { bmp.recycle() }
+                store.saveBitmapItem(bmp, "Colour check", ItemKind.WEB_PAGE).also { bmp.recycle() }
             }
             val s = PrintSettings(
                 margin = MarginPreset.DEFAULT, quality = quality, paperType = paperType,
-                lastPageFirst = false, toneOverride = io.printprep.app.model.PrintTone.A,
+                lastPageFirst = false, toneOverride = PrintTone.A,
             )
             print(LayoutEngine.plan(listOf(item), s), s)
-        }
-    }
-
-    private data class CalCombo(val title: String, val subtitle: String, val driver: String, val correction: ColorCorrect)
-
-    /** A driver comparison in progress; kept between passes while the user reloads the sheets. */
-    private class Comparison(
-        val drivers: List<CanonDriver>,
-        val tones: List<PrintTone>,
-        /** Each tone's picture, tone already applied; recycled by [endComparison]. */
-        val panels: List<android.graphics.Bitmap>,
-        val correction: ColorCorrect,
-        val quality: Quality,
-        val paperType: PaperType,
-        /** Drivers this build couldn't load, left off the sheets. */
-        val skipped: List<String>,
-        var pass: Int = 0,
-    )
-
-    private var comparison: Comparison? = null
-
-    /**
-     * Driver comparison: one sheet per [tones] entry, each showing [picture] (or [fallback], or a
-     * built-in chart) once per Canon driver, labelled with the series and driver. A print job can
-     * only use one driver, so the sheets go through the printer once per driver: pass k prints
-     * box k on every sheet, and between passes the user puts the same stack back (see
-     * [PrintUi.WaitingReload]). All passes use the saved colour-correction mode.
-     */
-    fun printDriverComparison(picture: Uri?, fallback: JobItem?, tones: List<PrintTone>, quality: Quality, paperType: PaperType) {
-        if (busy || ui is PrintUi.WaitingReload || tones.isEmpty()) return
-        endComparison() // one left over if another print took over while it waited for a reload
-        cancelFlag.set(false)
-        ui = PrintUi.Running("Driver comparison", 0, tones.size, "Preparing", 0f)
-        PrintService.start(app)
-        scope.launch {
-            try {
-                val c = withContext(Dispatchers.Default) {
-                    // Only drivers this build can load; a missing one would stop a pass half-way.
-                    val (ok, missing) = CanonDriver.entries.take(TestPages.COMPARISON_SLOTS)
-                        .partition { Gutenprint.ensureReady(app, it.id) == null }
-                    if (ok.isEmpty()) error(Gutenprint.ensureReady(app, CanonDriver.DEFAULT.id) ?: "No printer driver is available.")
-                    val item = picture?.let { runCatching { store.importUris(listOf(it)).items.firstOrNull() }.getOrNull() } ?: fallback
-                    val pic = item?.let { runCatching { store.decode(it, 1200, useCache = false) }.getOrNull() }
-                    val panels = tones.map { TestPages.comparisonPanel(pic, it) }
-                    pic?.recycle()
-                    Comparison(ok, tones, panels, ColorCorrect.saved(app), quality, paperType, missing.map { it.label })
-                }
-                comparison = c
-                if (cancelFlag.get()) throw PrintCancelled()
-                runComparisonPass()
-            } catch (e: PrintCancelled) {
-                endComparison()
-                ui = PrintUi.Failed("Driver comparison cancelled.")
-            } catch (e: Throwable) {
-                endComparison()
-                ui = PrintUi.Failed(e.message ?: "Couldn't prepare the driver comparison.")
-            }
-        }
-    }
-
-    /** Prints the next pass (one driver's box on every sheet), then waits for a reload or finishes. */
-    private fun runComparisonPass() {
-        val c = comparison ?: return
-        val k = c.pass
-        val driver = c.drivers[k]
-        val passes = c.drivers.size
-        val label = "Driver comparison · pass ${k + 1} of $passes: ${driver.label}"
-        ui = PrintUi.Running(label, 0, c.tones.size, "Preparing", 0f)
-        PrintService.start(app)
-        scope.launch {
-            try {
-                val items = withContext(Dispatchers.Default) {
-                    c.tones.mapIndexed { t, tone ->
-                        val bmp = TestPages.comparisonPass(c.panels[t], tone, c.drivers, k, c.correction)
-                        store.saveBitmapItem(bmp, "Comparison ${tone.letter}${k + 1}", ItemKind.WEB_PAGE).also { bmp.recycle() }
-                    }
-                }
-                // Tone is already in each picture, so print with none on top.
-                val s = PrintSettings(
-                    margin = MarginPreset.DEFAULT, quality = c.quality, paperType = c.paperType,
-                    lastPageFirst = false, toneOverride = PrintTone.A,
-                )
-                lastReport = runner.printSheets(
-                    LayoutEngine.plan(items, s).sheets, s, rotate180 = false,
-                    onProgress = { p -> ui = PrintUi.Running(label, p.page, p.total, p.stage, p.fraction, p.notice, p.printed) },
-                    isCancelled = { cancelFlag.get() },
-                    driver = driver.id, correction = c.correction,
-                )
-                printer.refresh()
-                c.pass = k + 1
-                ui = if (c.pass < passes) {
-                    PrintUi.WaitingReload(c.pass + 1, passes, c.drivers[c.pass].label, c.tones.map { it.letter })
-                } else {
-                    endComparison()
-                    val msg = StringBuilder(
-                        "Driver comparison printed: ${c.tones.size} sheet(s), $passes driver(s) each. " +
-                            "Find the box closest to your phone, then pick its driver and the sheet's tone letter in Settings.",
-                    )
-                    if (c.skipped.isNotEmpty()) msg.append(" Not in this build, so left out: ").append(c.skipped.joinToString())
-                    PrintUi.Done(msg.toString())
-                }
-            } catch (e: PrinterReportedProblem) {
-                lastReport = e.report
-                endComparison()
-                printer.refresh()
-                ui = PrintUi.Failed(e.message ?: "The printer reports a problem.")
-            } catch (e: PrintCancelled) {
-                endComparison()
-                clearPrinter()
-                ui = PrintUi.Failed("Driver comparison cancelled during pass ${k + 1} of $passes.")
-            } catch (e: Throwable) {
-                endComparison()
-                clearPrinter()
-                ui = PrintUi.Failed("Driver comparison stopped in pass ${k + 1} of $passes (${driver.label}): ${e.message ?: "printing failed"}.")
-            }
-        }
-    }
-
-    private fun endComparison() {
-        comparison?.panels?.forEach { it.recycle() }
-        comparison = null
-    }
-
-    /**
-     * Tone sheets for every driver: one page per Canon driver showing [picture] (or [fallback], or
-     * a built-in chart) six times, as print tones A–F, with the driver's series and id in the
-     * heading. Tone is applied by the app, so each page is a single ordinary print; the pages
-     * print back to back, each with its own driver, and no reloading is needed.
-     */
-    fun printToneSheets(picture: Uri?, fallback: JobItem?, quality: Quality, paperType: PaperType) {
-        val correction = ColorCorrect.saved(app)
-        val combos = CanonDriver.entries.map { d ->
-            CalCombo("${d.label} · tones A–F", "Driver ${d.id} · colour correction: ${correction.label}", d.id, correction)
-        }
-        printCalibration(
-            "Tone sheets", fallback, quality, paperType, combos, picture = picture,
-            page = { pic, combo ->
-                TestPages.colourMatch(pic, combo.title, combo.subtitle + " · pick the closest panel")
-            },
-        )
-    }
-
-    /**
-     * Prints one labelled reference page per colour-correction mode, all on the currently-selected
-     * driver, so the user can pick the mode that fixes the hues (see [ColorCorrect]).
-     */
-    fun printCorrectionTest(photo: JobItem?, quality: Quality, paperType: PaperType) {
-        val driver = CanonDriver.saved(app)
-        val combos = ColorCorrect.entries.map { cc -> CalCombo("Colour: ${cc.label}", "Driver: ${driver.label}", driver.id, cc) }
-        printCalibration("Colour test", photo, quality, paperType, combos)
-    }
-
-    /**
-     * Prints each [combos] entry as its own one-page job with that entry's driver and correction.
-     * Entries are printed independently: if one driver/mode is rejected, the rest still print and
-     * the skipped ones are listed in the done message.
-     */
-    private fun printCalibration(
-        baseLabel: String,
-        photo: JobItem?,
-        quality: Quality,
-        paperType: PaperType,
-        combos: List<CalCombo>,
-        /** A picture the user chose for this print; used instead of [photo] when it can be read. */
-        picture: Uri? = null,
-        page: (android.graphics.Bitmap?, CalCombo) -> android.graphics.Bitmap = { pic, combo ->
-            TestPages.calibrationPage(pic, combo.title, combo.subtitle)
-        },
-    ) {
-        if (busy || combos.isEmpty()) return
-        cancelFlag.set(false)
-        ui = PrintUi.Running(baseLabel, 0, combos.size, "Preparing", 0f)
-        PrintService.start(app)
-        scope.launch {
-            try {
-                val items = withContext(Dispatchers.Default) {
-                    val item = picture?.let { runCatching { store.importUris(listOf(it)).items.firstOrNull() }.getOrNull() } ?: photo
-                    val pic = item?.let { runCatching { store.decode(it, 900, useCache = false) }.getOrNull() }
-                    val list = combos.map { combo ->
-                        val bmp = page(pic, combo)
-                        store.saveBitmapItem(bmp, combo.title, ItemKind.WEB_PAGE).also { bmp.recycle() }
-                    }
-                    pic?.recycle()
-                    list
-                }
-                var ok = 0
-                val fails = mutableListOf<String>()
-                for ((i, combo) in combos.withIndex()) {
-                    if (cancelFlag.get()) break
-                    val s = PrintSettings(
-                        margin = MarginPreset.DEFAULT, quality = quality, paperType = paperType,
-                        lastPageFirst = false, toneOverride = PrintTone.A,
-                    )
-                    val plan = LayoutEngine.plan(listOf(items[i]), s)
-                    try {
-                        lastReport = runner.printSheets(
-                            plan.sheets, s, rotate180 = false,
-                            onProgress = { p ->
-                                ui = PrintUi.Running("$baseLabel ${i + 1}/${combos.size}: ${combo.title}", p.page, p.total, p.stage, p.fraction, p.notice, p.printed)
-                            },
-                            isCancelled = { cancelFlag.get() },
-                            driver = combo.driver, correction = combo.correction,
-                        )
-                        ok++
-                    } catch (e: PrintCancelled) {
-                        throw e
-                    } catch (e: Throwable) {
-                        fails.add("${combo.title} — ${e.message ?: "failed"}")
-                    }
-                }
-                printer.refresh()
-                ui = if (cancelFlag.get()) {
-                    PrintUi.Failed("Calibration cancelled after $ok page(s).")
-                } else {
-                    val msg = StringBuilder("Printed $ok of ${combos.size} page(s). Compare them, then pick the best in Settings.")
-                    if (fails.isNotEmpty()) msg.append(" Skipped: ").append(fails.joinToString("; "))
-                    PrintUi.Done(msg.toString())
-                }
-            } catch (e: PrintCancelled) {
-                clearPrinter()
-                ui = PrintUi.Failed("Calibration cancelled.")
-            } catch (e: Throwable) {
-                clearPrinter()
-                ui = PrintUi.Failed(e.message ?: "Calibration failed.")
-            }
         }
     }
 
@@ -510,7 +267,15 @@ class PrintController private constructor(private val app: Application, private 
         printer.refresh()
     }
 
-    private fun sentMessage(r: JobReport): String =
+    private fun sentMessage(r: JobReport): String = sentLine(r) + usedLine(r)
+
+    /** Which driver and colour correction the pages were really made with, from the job itself. */
+    private fun usedLine(r: JobReport): String = buildString {
+        append("\nDriver: ").append(r.driver?.longName ?: Gutenprint.DRIVER)
+        r.colour?.let { append(" · Colour: ").append(it.letter).append(" ").append(it.label) }
+    }
+
+    private fun sentLine(r: JobReport): String =
         if (r.confirmedByPrinter) "Printed ${r.pages} page(s). The printer confirmed each one." else "Sent ${r.pages} page(s) to the printer (%.1f MB). It should start printing within a few seconds. ".format(r.bytes / 1_048_576.0) +
             "If nothing happens, open Printer diagnostics → Last print job."
 

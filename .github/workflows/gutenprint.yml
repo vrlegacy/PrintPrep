@@ -24,9 +24,11 @@ jobs:
 
       - name: Test every option combination the app uses
         run: |
+          set -o pipefail
           cc -O1 -o /tmp/gp-host/printtest native/probe/printtest.c -I/tmp/gp-host/include /tmp/gp-host/lib/libgutenprint.a -lm
           /tmp/gp-host/printtest 2>/tmp/printtest-err.txt | tee /tmp/printtest.txt
           echo "--- driver messages:"; sort /tmp/printtest-err.txt | uniq -c | head -40
+          echo "--- app choices:"; grep '^CHECK' /tmp/printtest.txt
           mkdir -p /tmp/g2010-test-pages && /tmp/gp-host/printtest /tmp/g2010-test-pages && ls -la /tmp/g2010-test-pages
 
       - uses: actions/upload-artifact@v4

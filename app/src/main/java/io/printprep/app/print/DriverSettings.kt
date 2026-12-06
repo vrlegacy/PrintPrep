@@ -1,6 +1,5 @@
 package io.printprep.app.print
 
-import io.printprep.app.model.ColorCorrect
 import io.printprep.app.model.ColorMode
 import io.printprep.app.model.MarginPreset
 import io.printprep.app.model.PaperSize
@@ -9,12 +8,15 @@ import io.printprep.app.model.PrintSettings
 import io.printprep.app.model.Quality
 
 /**
- * Maps the app's settings onto the Gutenprint "bjc-G2000-series" options. The option names and
+ * Maps the app's settings onto the Gutenprint options for [Gutenprint.DRIVER]. The option names and
  * values come from probing the driver in the GitHub build (see native/probe/probe.c).
  */
 object DriverSettings {
 
-    fun options(s: PrintSettings, correction: ColorCorrect = ColorCorrect.DEFAULT): List<Pair<String, String>> {
+    /** The dithering used for everything except ink saver; see [options]. */
+    const val DITHER = "EvenTone"
+
+    fun options(s: PrintSettings): List<Pair<String, String>> {
         val photoPaper = s.paperType != PaperType.PLAIN
         val blackInk = s.color == ColorMode.BLACK_ONLY || s.color == ColorMode.BW_DOCUMENT
         val media = when (s.paperType) {
@@ -42,12 +44,16 @@ object DriverSettings {
             add("Resolution" to resolution)
             add("PrintingMode" to if (blackInk) "BW" else "Color")
             add("InkType" to if (blackInk) "Gray" else "CMYK")
-            // How the driver maps our RGB onto its inks. Only meaningful for colour output.
-            if (!blackInk) add("ColorCorrection" to correction.id)
+            // Colour is adjusted by the app before the driver (see PrintTone), so the driver keeps
+            // its own default colour handling; no ColorCorrection is set here.
             add("InputImageType" to "RGB")
             add("ChannelBitDepth" to "8")
             add("JobMode" to "Job") // one job per page, framed by stp_start_job / stp_end_job (see gp_jni.c)
             add("FullBleed" to if (borderless(s)) "true" else "false")
+            // Smoother tones and less visible grain than the driver's default dithering, which is
+            // what makes photos look coarse. Optional ("?"): the native side applies it only if
+            // this driver offers it, so it can never make a page fail. Ink saver keeps the faster default.
+            if (s.quality != Quality.INK_SAVER) add("?DitherAlgorithm" to DITHER)
         }
     }
 

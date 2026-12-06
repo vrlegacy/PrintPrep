@@ -109,7 +109,38 @@ static void fill_defaults(stp_vars_t *v) {
     stp_parameter_list_destroy(params);
 }
 
-/* Creates driver settings from alternating key/value strings. "FullBleed" is a boolean. */
+/*
+ * Sets an optional setting ("?Name" from the app) only if this driver offers it and accepts the
+ * value: a string from its list, or a number inside its range. Anything else is left at the
+ * driver's default, so an optional quality setting can never make a page fail. Returns 1 if set.
+ */
+static int set_optional(stp_vars_t *v, const char *k, const char *val) {
+    stp_parameter_t d;
+    stp_describe_parameter(v, k, &d);
+    int set = 0;
+    if (d.p_type == STP_PARAMETER_TYPE_STRING_LIST && d.bounds.str) {
+        size_t n = stp_string_list_count(d.bounds.str);
+        for (size_t i = 0; i < n; i++) {
+            if (strcmp(stp_string_list_param(d.bounds.str, i)->name, val) == 0) {
+                stp_set_string_parameter(v, k, val);
+                set = 1;
+                break;
+            }
+        }
+    } else if (d.p_type == STP_PARAMETER_TYPE_DOUBLE) {
+        double x = atof(val);
+        if (x >= d.bounds.dbl.lower && x <= d.bounds.dbl.upper) {
+            stp_set_float_parameter(v, k, x);
+            set = 1;
+        }
+    }
+    if (!set) LOGE("optional setting %s=%s not offered by this driver; using its default", k, val);
+    stp_parameter_description_destroy(&d);
+    return set;
+}
+
+/* Creates driver settings from alternating key/value strings. "FullBleed" is a boolean; a key
+ * starting with '?' is optional (see set_optional) and is applied after the required ones. */
 static stp_vars_t *make_vars(JNIEnv *env, jstring jdriver, jobjectArray kv) {
     const char *driver = (*env)->GetStringUTFChars(env, jdriver, 0);
     const stp_printer_t *printer = stp_get_printer_by_driver(driver);
@@ -123,15 +154,22 @@ static stp_vars_t *make_vars(JNIEnv *env, jstring jdriver, jobjectArray kv) {
     (*env)->ReleaseStringUTFChars(env, jdriver, driver);
 
     jsize n = (*env)->GetArrayLength(env, kv);
+    for (int pass = 0; pass < 2; pass++)
     for (jsize i = 0; i + 1 < n; i += 2) {
         jstring jk = (jstring) (*env)->GetObjectArrayElement(env, kv, i);
         jstring jv = (jstring) (*env)->GetObjectArrayElement(env, kv, i + 1);
         const char *k = (*env)->GetStringUTFChars(env, jk, 0);
         const char *val = (*env)->GetStringUTFChars(env, jv, 0);
-        if (strcmp(k, "FullBleed") == 0) {
-            stp_set_boolean_parameter(v, k, strcmp(val, "true") == 0);
-        } else {
-            stp_set_string_parameter(v, k, val);
+        int optional = k[0] == '?';
+        /* pass 0: required settings; pass 1: optional ones, checked against the settings above */
+        if (pass == 0 && !optional) {
+            if (strcmp(k, "FullBleed") == 0) {
+                stp_set_boolean_parameter(v, k, strcmp(val, "true") == 0);
+            } else {
+                stp_set_string_parameter(v, k, val);
+            }
+        } else if (pass == 1 && optional) {
+            set_optional(v, k + 1, val);
         }
         (*env)->ReleaseStringUTFChars(env, jk, k);
         (*env)->ReleaseStringUTFChars(env, jv, val);
@@ -172,6 +210,40 @@ Java_io_printprep_app_print_Gutenprint_nativeHasDriver(JNIEnv *env, jclass cls, 
     jboolean ok = stp_get_printer_by_driver(d) != NULL;
     (*env)->ReleaseStringUTFChars(env, jdriver, d);
     return ok;
+}
+
+/*
+ * What Gutenprint itself resolves [driver] to: "long name|model number", or null if it doesn't
+ * know the driver. Lets the app show which printer definition a print really used.
+ */
+JNIEXPORT jstring JNICALL
+Java_io_printprep_app_print_Gutenprint_nativeDriverInfo(JNIEnv *env, jclass cls, jstring jdriver) {
+    (void) cls;
+    const char *d = (*env)->GetStringUTFChars(env, jdriver, 0);
+    const stp_printer_t *p = stp_get_printer_by_driver(d);
+    (*env)->ReleaseStringUTFChars(env, jdriver, d);
+    if (!p) return NULL;
+    char buf[512];
+    snprintf(buf, sizeof buf, "%s|%d", stp_printer_get_long_name(p), stp_printer_get_model(p));
+    return (*env)->NewStringUTF(env, buf);
+}
+
+/*
+ * The value Gutenprint will actually use for string setting [key] with these settings (after the
+ * same defaults the print uses), or null. Used to confirm optional settings really took effect.
+ */
+JNIEXPORT jstring JNICALL
+Java_io_printprep_app_print_Gutenprint_nativeEffectiveSetting(JNIEnv *env, jclass cls, jstring driver, jobjectArray kv, jstring jkey) {
+    (void) cls;
+    g_err[0] = 0;
+    stp_vars_t *v = make_vars(env, driver, kv);
+    if (!v) return NULL;
+    const char *k = (*env)->GetStringUTFChars(env, jkey, 0);
+    const char *val = stp_get_string_parameter(v, k);
+    jstring out = val ? (*env)->NewStringUTF(env, val) : NULL;
+    (*env)->ReleaseStringUTFChars(env, jkey, k);
+    stp_vars_destroy(v);
+    return out;
 }
 
 /* Returns [pageWidth, pageHeight, left, right, top, bottom] in points (all measured from the top-left). */
