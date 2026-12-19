@@ -20,26 +20,15 @@ object DriverSettings {
     /** Gutenprint's per-ink multipliers, all set together by a colour option's [PrintTone.ink]. */
     val INK_DENSITY = listOf("CyanDensity", "MagentaDensity", "YellowDensity", "BlackDensity")
 
-    fun options(s: PrintSettings, colour: PrintTone = PrintTone.A): List<Pair<String, String>> {
-        val photoPaper = s.paperType != PaperType.PLAIN
-        val blackInk = s.color == ColorMode.BLACK_ONLY || s.color == ColorMode.BW_DOCUMENT
-        val media = when (s.paperType) {
-            PaperType.PLAIN -> "Plain"
-            PaperType.GLOSSY -> "PhotoPlusGloss2"
-            PaperType.MATTE -> "PhotopaperMatte"
-            PaperType.OTHER_PHOTO -> "PhotopaperOther"
-        }
-        val resolution = when (s.quality) {
-            Quality.INK_SAVER -> "300x300dpi"
-            Quality.STANDARD -> "600x600dpi"
-            Quality.HIGH -> "600x600dpi_high"
-            Quality.PHOTO -> if (photoPaper) "600x600dpi_photo" else "600x600dpi_high"
-            Quality.BEST_PHOTO -> when {
-                s.paperType == PaperType.GLOSSY -> "600x600dpi_photohigh2"
-                photoPaper -> "600x600dpi_photohigh"
-                else -> "600x600dpi_high"
-            }
-        }
+    /**
+     * [calibrated]: a colour calibration table (see [ColorCalibration]) is applied to the picture, so
+     * the driver's own colour correction is turned off ("Uncorrected" keeps its ink limits and
+     * per-ink linearisation; "Raw" would not) and the colour option is not applied on top.
+     */
+    fun options(s: PrintSettings, colour: PrintTone = PrintTone.A, calibrated: Boolean = false): List<Pair<String, String>> {
+        val blackInk = isBlackInk(s)
+        val media = media(s)
+        val resolution = resolution(s)
         return buildList {
             add("PageSize" to pageSize(s.paper))
             add("MediaType" to media)
@@ -48,7 +37,9 @@ object DriverSettings {
             add("Resolution" to resolution)
             add("PrintingMode" to if (blackInk) "BW" else "Color")
             add("InkType" to if (blackInk) "Gray" else "CMYK")
-            // The driver keeps its own ColorCorrection; brightness and ink come from the colour option below.
+            // The driver keeps its own ColorCorrection unless a calibration table replaces it;
+            // otherwise brightness and ink come from the colour option below.
+            if (calibrated) add("ColorCorrection" to "Uncorrected")
             add("InputImageType" to "RGB")
             add("ChannelBitDepth" to "8")
             add("JobMode" to "Job") // one job per page, framed by stp_start_job / stp_end_job (see gp_jni.c)
@@ -59,10 +50,36 @@ object DriverSettings {
             if (s.quality != Quality.INK_SAVER) add("?DitherAlgorithm" to DITHER)
             // The colour option, as the driver's own Gamma and ink amounts (see PrintTone). Optional
             // like the dithering: the native side checks each against the driver's own range.
-            colour.gamma?.let { add("?Gamma" to it.toString()) }
-            if (colour.ink != 1.0) {
-                val inks = if (blackInk) listOf("BlackDensity") else INK_DENSITY
-                inks.forEach { add("?$it" to colour.ink.toString()) }
+            if (!calibrated) {
+                colour.gamma?.let { add("?Gamma" to it.toString()) }
+                if (colour.ink != 1.0) {
+                    val inks = if (blackInk) listOf("BlackDensity") else INK_DENSITY
+                    inks.forEach { add("?$it" to colour.ink.toString()) }
+                }
+            }
+        }
+    }
+
+    fun isBlackInk(s: PrintSettings) = s.color == ColorMode.BLACK_ONLY || s.color == ColorMode.BW_DOCUMENT
+
+    fun media(s: PrintSettings) = when (s.paperType) {
+        PaperType.PLAIN -> "Plain"
+        PaperType.GLOSSY -> "PhotoPlusGloss2"
+        PaperType.MATTE -> "PhotopaperMatte"
+        PaperType.OTHER_PHOTO -> "PhotopaperOther"
+    }
+
+    fun resolution(s: PrintSettings): String {
+        val photoPaper = s.paperType != PaperType.PLAIN
+        return when (s.quality) {
+            Quality.INK_SAVER -> "300x300dpi"
+            Quality.STANDARD -> "600x600dpi"
+            Quality.HIGH -> "600x600dpi_high"
+            Quality.PHOTO -> if (photoPaper) "600x600dpi_photo" else "600x600dpi_high"
+            Quality.BEST_PHOTO -> when {
+                s.paperType == PaperType.GLOSSY -> "600x600dpi_photohigh2"
+                photoPaper -> "600x600dpi_photohigh"
+                else -> "600x600dpi_high"
             }
         }
     }

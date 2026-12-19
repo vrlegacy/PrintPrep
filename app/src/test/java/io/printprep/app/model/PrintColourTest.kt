@@ -1,5 +1,6 @@
 package io.printprep.app.model
 
+import io.printprep.app.print.ColorCalibration
 import io.printprep.app.print.DriverSettings
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -59,5 +60,23 @@ class PrintColourTest {
         assertFalse(std.containsKey("ColorCorrection"))
         val saver = opts(PrintTone.B, PrintSettings(quality = Quality.INK_SAVER))
         assertFalse(saver.containsKey("?DitherAlgorithm"))
+    }
+
+    @Test fun calibratedTurnsOffDriverCorrectionAndColourOption() {
+        val c = DriverSettings.options(PrintSettings(), PrintTone.D, calibrated = true).toMap()
+        assertEquals("Uncorrected", c["ColorCorrection"]) // never "Raw": that drops the ink limits
+        assertNull(c["?Gamma"])
+        DriverSettings.INK_DENSITY.forEach { assertNull(c["?$it"]) }
+        assertEquals(DriverSettings.DITHER, c["?DitherAlgorithm"])
+    }
+
+    @Test fun calibrationTableNamedAfterPaperAndQuality() {
+        assertEquals("calibration/Plain_600x600dpi.lut", ColorCalibration.assetName(PrintSettings()))
+        assertEquals(
+            "calibration/PhotoPlusGloss2_600x600dpi_photohigh2.lut",
+            ColorCalibration.assetName(PrintSettings(paperType = PaperType.GLOSSY, quality = Quality.BEST_PHOTO)),
+        )
+        assertNull(ColorCalibration.assetName(PrintSettings(color = ColorMode.BLACK_ONLY)))
+        assertNull(ColorCalibration.assetName(PrintSettings(color = ColorMode.BW_DOCUMENT)))
     }
 }

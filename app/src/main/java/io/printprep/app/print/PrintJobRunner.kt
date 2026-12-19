@@ -41,6 +41,8 @@ data class JobReport(
     /** Gamma and ink amount the driver really used for that option, read back from it. */
     val gamma: String? = null,
     val ink: String? = null,
+    /** Colour calibration table used instead of the driver's colour correction; null if none. */
+    val calibration: String? = null,
 )
 
 /** Progress of one pass: [page] is 1-based; [fraction] covers the whole pass. */
@@ -76,7 +78,10 @@ class PrintJobRunner(private val context: Context, private val store: ImageStore
         if (printer.state !is PrinterState.Ready) throw IOException("The printer isn't ready. Plug it in, switch it on and allow USB access.")
         // The colour option is a set of driver settings, so every page of this job uses it.
         val tone = s.toneOverride ?: PrintTone.saved(context)
-        val options = DriverSettings.options(s, tone)
+        // A calibration table for this paper and quality, if the build has one, replaces the
+        // driver's colour correction and the colour option (see ColorCalibration).
+        val calibration = ColorCalibration.load(context, s)
+        val options = DriverSettings.options(s, tone, calibrated = calibration != null)
         val driverInfo = Gutenprint.driverInfo(driver)
         val dither = Gutenprint.effectiveSetting(options, "DitherAlgorithm", driver)
         val gammaUsed = Gutenprint.effectiveSetting(options, "Gamma", driver)
@@ -112,7 +117,7 @@ class PrintJobRunner(private val context: Context, private val store: ImageStore
             }
             val file = File(context.cacheDir, "print_page_${i + 1}.prn")
             try {
-                val err = Gutenprint.printPage(driver, options, wPx, hPx, leftPt, topPt, areaWpt, areaHpt, source, file)
+                val err = Gutenprint.printPage(driver, options, wPx, hPx, leftPt, topPt, areaWpt, areaHpt, source, file, calibration?.table)
                 if (err == "cancelled" || isCancelled()) throw PrintCancelled()
                 if (err != null) throw IOException(err)
             } finally {
@@ -200,7 +205,8 @@ class PrintJobRunner(private val context: Context, private val store: ImageStore
         val after = runCatching { printer.readStatus() }.getOrNull()
         val report = JobReport(
             total, totalBytes, header, after, keep.takeIf { it.exists() }, lastStatus, confirmedByPrinter = !noBackChannel,
-            driver = driverInfo, dither = dither, colour = tone, gamma = gammaUsed, ink = inkUsed,
+            driver = driverInfo, dither = dither, colour = tone.takeIf { calibration == null }, gamma = gammaUsed, ink = inkUsed,
+            calibration = calibration?.name,
         )
         if (after != null && (after.paperEmpty || after.error)) {
             throw PrinterReportedProblem(report, "The data was sent, but the printer reports: ${after.summary}.")

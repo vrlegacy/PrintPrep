@@ -4,6 +4,7 @@ on:
   push:
     paths:
       - "native/**"
+      - "app/src/main/cpp/lut3d.h"
       - ".github/workflows/gutenprint.yml"
   workflow_dispatch:
 
@@ -21,6 +22,11 @@ jobs:
 
       - name: Probe Canon G2010 options
         run: /tmp/gp-host/probe | tee /tmp/probe.txt
+
+      - name: Test the colour calibration table code (app/src/main/cpp/lut3d.h)
+        run: |
+          cc -O1 -Wall -o /tmp/gp-host/luttest native/probe/luttest.c -lm
+          /tmp/gp-host/luttest
 
       - name: Test every option combination the app uses
         run: |

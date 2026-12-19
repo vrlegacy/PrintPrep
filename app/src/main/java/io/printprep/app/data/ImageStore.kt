@@ -3,6 +3,7 @@ package io.printprep.app.data
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Color
+import android.graphics.ColorSpace
 import android.graphics.ImageDecoder
 import android.graphics.pdf.PdfRenderer
 import android.net.Uri
@@ -80,10 +81,18 @@ class ImageStore(private val context: Context) {
         return bmp
     }
 
+    /**
+     * Every image is decoded into sRGB, the colour space the printer driver and a colour calibration
+     * table expect. Phone photos are often Display P3; converting here makes that explicit
+     * instead of leaving it to however each canvas draws a wide-gamut bitmap.
+     */
+    private val SRGB: ColorSpace = ColorSpace.get(ColorSpace.Named.SRGB)
+
     /** Full-resolution, upright bitmap (only halved if over [maxPixels], to avoid running out of memory). */
     fun decodeFull(item: JobItem, maxPixels: Long = 40_000_000L): Bitmap? = runCatching {
         ImageDecoder.decodeBitmap(ImageDecoder.createSource(File(item.file))) { decoder, info, _ ->
             decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+            decoder.setTargetColorSpace(SRGB)
             var sample = 1
             while (info.size.width.toLong() * info.size.height / (sample.toLong() * sample) > maxPixels) sample *= 2
             decoder.setTargetSampleSize(sample)
@@ -119,10 +128,14 @@ class ImageStore(private val context: Context) {
         }
     }
 
-    /** Decodes with EXIF rotation applied (ImageDecoder does this), subsampling by powers of two. */
+    /**
+     * Decodes with EXIF rotation applied (ImageDecoder does this), subsampling by powers of two.
+     * Always into sRGB ([SRGB]), as for [decodeFull].
+     */
     private fun decodeImage(file: File, minLongSidePx: Int): Bitmap =
         ImageDecoder.decodeBitmap(ImageDecoder.createSource(file)) { decoder, info, _ ->
             decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+            decoder.setTargetColorSpace(SRGB)
             val long = max(info.size.width, info.size.height)
             var sample = 1
             while (long / (sample * 2) >= minLongSidePx) sample *= 2

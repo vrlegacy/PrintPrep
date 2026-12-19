@@ -307,6 +307,7 @@ class PrintController private constructor(private val app: Application, private 
     /** Which driver and colour correction the pages were really made with, from the job itself. */
     private fun usedLine(r: JobReport): String = buildString {
         append("\nDriver: ").append(r.driver?.longName ?: Gutenprint.DRIVER)
+        r.calibration?.let { append(" · Colour: calibrated (").append(it).append(")") }
         r.colour?.let { append(" · Colour: ").append(it.letter).append(" ").append(it.label) }
         r.gamma?.let { append(" (gamma ").append(it).append(", ink ").append(r.ink ?: "1").append(")") }
     }

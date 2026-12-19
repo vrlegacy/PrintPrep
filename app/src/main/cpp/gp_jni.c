@@ -11,6 +11,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "lut3d.h"
 
 #define TAG "PrintPrepNative"
 #define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, TAG, __VA_ARGS__)
@@ -41,6 +42,7 @@ typedef struct {
     int width;
     int height;
     int aborted;
+    const uint8_t *lut; /* calibration colour table (lut3d.h), or NULL */
 } img_rep;
 
 static void im_init(stp_image_t *i) { (void) i; }
@@ -68,6 +70,7 @@ static stp_image_status_t im_get_row(stp_image_t *i, unsigned char *data, size_t
     size_t n = (size_t) r->width * 3;
     if (n > limit) n = limit;
     (*env)->GetByteArrayRegion(env, r->buf, 0, (jsize) n, (jbyte *) data);
+    if (r->lut) lut3d_apply_row(r->lut, data, (int) (n / 3));
     return STP_IMAGE_STATUS_OK;
 }
 
@@ -279,6 +282,8 @@ Java_io_printprep_app_print_Gutenprint_nativeImageableArea(JNIEnv *env, jclass c
 /*
  * Renders one page into printer data at outPath. The image (widthPx x heightPx, RGB rows from
  * source.getRow) is placed at left/top with size width x height points.
+ * [lut] is a calibration colour table (lut3d.h, LUT3D_BYTES long) applied to every row before
+ * Gutenprint sees it, or null for none.
  * Returns null on success, "cancelled" if the source stopped, or an error message.
  */
 JNIEXPORT jstring JNICALL
@@ -286,18 +291,31 @@ Java_io_printprep_app_print_Gutenprint_nativePrintPage(
     JNIEnv *env, jclass cls, jstring driver, jobjectArray kv,
     jint widthPx, jint heightPx,
     jdouble left, jdouble top, jdouble width, jdouble height,
-    jobject source, jstring outPath) {
+    jobject source, jstring outPath, jbyteArray lut) {
     (void) cls;
     g_err[0] = 0;
     if (!g_inited) return (*env)->NewStringUTF(env, "Printer driver not initialised");
 
+    uint8_t *lut_copy = NULL;
+    if (lut) {
+        if ((*env)->GetArrayLength(env, lut) != LUT3D_BYTES)
+            return (*env)->NewStringUTF(env, "The colour calibration table has the wrong size");
+        lut_copy = malloc(LUT3D_BYTES);
+        if (!lut_copy) return (*env)->NewStringUTF(env, "Out of memory");
+        (*env)->GetByteArrayRegion(env, lut, 0, LUT3D_BYTES, (jbyte *) lut_copy);
+    }
+
     stp_vars_t *v = make_vars(env, driver, kv);
-    if (!v) return (*env)->NewStringUTF(env, g_err);
+    if (!v) {
+        free(lut_copy);
+        return (*env)->NewStringUTF(env, g_err);
+    }
 
     const char *path = (*env)->GetStringUTFChars(env, outPath, 0);
     FILE *f = fopen(path, "wb");
     (*env)->ReleaseStringUTFChars(env, outPath, path);
     if (!f) {
+        free(lut_copy);
         stp_vars_destroy(v);
         return (*env)->NewStringUTF(env, "Cannot create the print file");
     }
@@ -320,6 +338,7 @@ Java_io_printprep_app_print_Gutenprint_nativePrintPage(
     rep.width = widthPx;
     rep.height = heightPx;
     rep.aborted = 0;
+    rep.lut = lut_copy;
     (*env)->DeleteLocalRef(env, scls);
 
     stp_image_t image;
@@ -347,6 +366,7 @@ Java_io_printprep_app_print_Gutenprint_nativePrintPage(
     }
     fclose(f);
     stp_vars_destroy(v);
+    free(lut_copy);
     (*env)->DeleteLocalRef(env, rep.buf);
 
     if (rep.aborted) return (*env)->NewStringUTF(env, "cancelled");

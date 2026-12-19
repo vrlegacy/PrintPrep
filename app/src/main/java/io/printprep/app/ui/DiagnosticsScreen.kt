@@ -140,7 +140,7 @@ fun DiagnosticsScreen(vm: JobViewModel) {
                                 appendLine("Pages confirmed by printer: ${if (r.confirmedByPrinter) "yes" else "no (only sent)"}")
                                 appendLine("Driver used: ${r.driver ?: "(unknown)"}")
                                 appendLine("Dithering used: ${r.dither ?: "(driver default)"}")
-                                appendLine("Colour correction used: ${r.colour?.let { "${it.letter} · ${it.label}" } ?: "(none)"}")
+                                appendLine("Colour correction used: ${r.calibration?.let { "calibration table $it" } ?: r.colour?.let { "${it.letter} · ${it.label}" } ?: "(none)"}")
                                 append("Driver gamma / ink used: ${r.gamma ?: "?"} / ${r.ink ?: "?"}")
                             },
                             fontFamily = FontFamily.Monospace, fontSize = 12.sp,

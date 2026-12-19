@@ -81,7 +81,10 @@ object Gutenprint {
     fun imageableArea(driver: String, options: List<Pair<String, String>>): DoubleArray? =
         nativeImageableArea(driver, options.flatten())
 
-    /** Writes printer data for one page to [out]. Returns null on success, "cancelled", or an error. */
+    /**
+     * Writes printer data for one page to [out]. [lut] is a colour calibration table applied to
+     * every row first (see [ColorCalibration]), or null. Returns null on success, "cancelled", or an error.
+     */
     fun printPage(
         driver: String,
         options: List<Pair<String, String>>,
@@ -93,7 +96,8 @@ object Gutenprint {
         heightPt: Double,
         source: RowSource,
         out: File,
-    ): String? = nativePrintPage(driver, options.flatten(), widthPx, heightPx, leftPt, topPt, widthPt, heightPt, source, out.absolutePath)
+        lut: ByteArray? = null,
+    ): String? = nativePrintPage(driver, options.flatten(), widthPx, heightPx, leftPt, topPt, widthPt, heightPt, source, out.absolutePath, lut)
 
     private fun List<Pair<String, String>>.flatten(): Array<String> = flatMap { listOf(it.first, it.second) }.toTypedArray()
 
@@ -125,6 +129,6 @@ object Gutenprint {
         driver: String, kv: Array<String>,
         widthPx: Int, heightPx: Int,
         left: Double, top: Double, width: Double, height: Double,
-        source: RowSource, outPath: String,
+        source: RowSource, outPath: String, lut: ByteArray?,
     ): String?
 }
